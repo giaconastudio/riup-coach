@@ -925,14 +925,14 @@
     let range = "program";
     let shownDays = 28;
     let openDate = null;    // the check-in that is unfolded
-    let planner = false;    // the calendar is built the first time its tab opens
+    let planner = null;     // the calendar, built the first time its tab opens
 
     const drawHead = () => {
       const p = getProgram(client);
       $("profileHead").innerHTML = `${avatar(client)}
         <div><div class="title-row"><h1>${esc(client.name)}</h1>${isArchived(client) ? '<span class="info-tag">Archived</span>' : statusTag(summarize(client).status)}</div>
           <p><strong>${esc(p.name)}</strong> · ${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p></div>
-        <div class="actions"><button class="btn${tab === "messages" ? " quiet" : ""}" type="button" data-go="messages">Message</button><button class="btn quiet" type="button" data-go="program">Edit program</button>${menuHtml(client)}</div>`;
+        <div class="actions"><button class="btn${tab === "messages" ? " quiet" : ""}" type="button" data-go="messages">Message</button><button class="btn quiet" id="headProgram" type="button">${tab === "program" ? "Program details" : "Edit program"}</button>${menuHtml(client)}</div>`;
       $("tabs").innerHTML = TABS.map(([id, label]) => `<button type="button" role="tab" id="for-${id}" data-go="${id}" aria-controls="tab-${id}" aria-selected="${id === tab}"${id === tab ? "" : ' tabindex="-1"'}>${label}${id === "messages" && isUnread(client) ? '<i class="dot"><span class="visually-hidden"> unread</span></i>' : ""}</button>`).join("");
     };
 
@@ -1063,7 +1063,7 @@
     /* ----- Tabs ----- */
 
     const drawProgram = () => {
-      if (!planner) { planner = true; initPrograms({ fixed: client, changed: drawHead }); }
+      planner ??= initPrograms({ fixed: client, changed: drawHead });
     };
     const DRAW = { overview: drawOverview, program: drawProgram, checkins: drawCheckIns, messages: drawMessages };
     const show = (next) => {
@@ -1077,6 +1077,11 @@
     const go = (next, then) => (next === tab ? then?.() : leaveGuard(() => { show(next); then?.(); }));
 
     $("main").addEventListener("click", (e) => {
+      // "Edit program" opens today in the calendar. Once there, the button is "Program details".
+      if (e.target.closest("#headProgram")) {
+        if (tab === "program") return planner.openDetails(() => $("headProgram").focus({ preventScroll: true }));
+        return go("program", () => planner.openToday());
+      }
       const button = e.target.closest("[data-go]");
       if (!button) return;
       const next = button.dataset.go;
@@ -2102,6 +2107,21 @@
       focusDay(i);
       $("dayEditor").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     };
+    // Opens today, with its week at the top of the screen. Before the program starts that is its first day; once it has ended, just the last week.
+    const openToday = () => {
+      const p = program();
+      const ended = isPast(p, p.days.length - 1);
+      const i = ended ? p.days.length - 1 : daysBetween(p.start, today() < dayOne(p) ? dayOne(p) : today());
+      const w = Math.floor(i / 7);
+      closed.delete(w);
+      openDay = ended ? null : i;
+      editPast = false;
+      render();
+      (ended ? weekAt(w).querySelector(".week-toggle") : $("dayEditor")).focus({ preventScroll: true });
+      // On a phone the days stack above the editor, so the editor itself goes to the top there.
+      const far = !ended && $("dayEditor").getBoundingClientRect().top - weekAt(w).getBoundingClientRect().top > innerHeight / 2;
+      (far ? $("dayEditor") : weekAt(w)).scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
+    };
     const closeEditor = () => guard(() => { const i = openDay; showDay(null); focusDay(i); });
 
     const editorAction = (act) => {
@@ -2140,15 +2160,18 @@
       e.target.parentElement.querySelector("[data-skips]").textContent = skip ? `Weeks run Monday to Sunday, so week 1 starts on ${weekday(skip, "long")} and skips ${skip === 1 ? "Monday" : `Monday to ${weekday(skip - 1, "long")}`}.` : "";
     });
 
+    let openDetails = null;
     if (fixed) wireClientProgram();
     else wireBuild();
 
     function wireClientProgram() {
-      $("editDetails").addEventListener("click", () => guard(() => {
+      // closedPanel: runs when the panel closes, however that happens.
+      openDetails = (closedPanel) => guard(() => {
         const { name: oldName, weeks: oldWeeks, days, ...old } = program();
         const oldStart = dayOne(old);
         openSheet({
-          title: "Edit details", submit: "Save details", small: true,
+          title: "Program details", submit: "Save details", small: true,
+          setup: (form) => { if (closedPanel) form.closest("dialog").addEventListener("close", closedPanel); },
           body: `${nameField("edName", oldName, "Program name")}${startField("edStart", oldStart)}
             <div class="field"><label for="edWeeks">Length</label><select id="edWeeks">${weekOptions(oldWeeks)}</select></div>`,
           onSubmit: () => {
@@ -2177,7 +2200,8 @@
             if (moved) { resetView(); render(); }
           }
         });
-      }));
+      });
+      $("editDetails").addEventListener("click", () => openDetails());
 
       $("newProgram").addEventListener("click", () => guard(() => {
         const starters = getStarters();
@@ -2589,6 +2613,7 @@
     else start(find(getStarters(), new URLSearchParams(location.search).get("template")));
     renderLibrary();
     keepFresh(() => { render(); renderLibrary(); });
+    return { openToday, openDetails };
   }
 
   /* ================= Invite ================= */
