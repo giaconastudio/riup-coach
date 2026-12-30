@@ -48,6 +48,7 @@
 
   const PATHS = {
     close: "M6 6l12 12M18 6L6 18",
+    gear: "M12 5.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1",
     copy: "M8 11a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6a3 3 0 0 1-3-3zM16 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2",
     train: "M7 7v10M4 9v6M17 7v10M20 9v6M7 12h10",
     eat: "M7 3v7a2 2 0 0 1-4 0V3M5 12v9M5 3v5M17 3c-2 1-3 4-3 7 0 2 1 3 3 3v8",
@@ -302,7 +303,12 @@
     [0, ["Long day at work. Couldn't make it happen.", "Slept badly and skipped most of it.", "Traveling, ate whatever was around.", ""]]
   ];
   // Clients a coach deleted are gone for every page. Archived ones keep their data but leave the lists.
-  const allClients = () => { const gone = load(KEYS.deleted, []); return CLIENTS.filter((c) => !gone.includes(c.id)); };
+  const SAMPLE_INFO = CLIENTS.map(({ name, email }) => ({ name, email, goal: "" }));
+  const allClients = () => {
+    const [gone, info] = [load(KEYS.deleted, []), load(KEYS.info, {})];
+    CLIENTS.forEach((c, i) => Object.assign(c, SAMPLE_INFO[i], info[c.id])); // what a coach changed under "Edit client info"
+    return CLIENTS.filter((c) => !gone.includes(c.id));
+  };
   const isArchived = (client) => load(KEYS.archived, []).includes(client.id);
   const activeClients = () => { const away = load(KEYS.archived, []); return allClients().filter((c) => !away.includes(c.id)); };
   // For a menu or list: active clients, plus an archived one while it is open.
@@ -320,7 +326,7 @@
 
   /* ================= Storage ================= */
 
-  const KEYS = { programs: "riup.programs", library: "riup.library", starters: "riup.starters", log: "riup.log", moods: "riup.moods", messages: "riup.messages", invites: "riup.invites", history: "riup.inviteHistory", read: "riup.read", frozen: "riup.scores", archived: "riup.archived", deleted: "riup.deleted", favorites: "riup.favorites", use: "riup.use", tags: "riup.tags", past: "riup.pastPrograms" };
+  const KEYS = { programs: "riup.programs", info: "riup.clientInfo", library: "riup.library", starters: "riup.starters", log: "riup.log", moods: "riup.moods", messages: "riup.messages", invites: "riup.invites", history: "riup.inviteHistory", read: "riup.read", frozen: "riup.scores", archived: "riup.archived", deleted: "riup.deleted", favorites: "riup.favorites", use: "riup.use", tags: "riup.tags", past: "riup.pastPrograms" };
 
   const load = (key, fallback) => {
     try {
@@ -449,7 +455,7 @@
   const deleteClient = (client) => {
     if (!save(KEYS.deleted, [...load(KEYS.deleted, []), client.id])) return false;
     setArchived(client, false);
-    [KEYS.programs, KEYS.messages, KEYS.read, KEYS.log, KEYS.moods, KEYS.frozen, KEYS.past].forEach((key) => {
+    [KEYS.programs, KEYS.info, KEYS.messages, KEYS.read, KEYS.log, KEYS.moods, KEYS.frozen, KEYS.past].forEach((key) => {
       const data = load(key, null);
       if (data) save(key, Object.fromEntries(Object.entries(data).filter(([id]) => id !== client.id && !id.endsWith(`|${client.id}`))));
     });
@@ -619,10 +625,11 @@
   };
 
   // Why a day needs the coach's attention, if it does. A day that isn't over can't be behind yet.
+  const didSession = (w, checks) => w.exercises.some((x) => checks.includes(`x:${x.id}`));
   const missedWorkout = (client, d) => {
     if (d.date >= today()) return false;
     const checks = getChecks(client, d.date, d.day);
-    return d.day.sessions.some((w) => w.exercises.length && !w.exercises.some((x) => checks.includes(`x:${x.id}`)));
+    return d.day.sessions.some((w) => w.exercises.length && !didSession(w, checks));
   };
   const LOW_SCORE = 60;
   const flagsOf = (client, d) => [
@@ -634,7 +641,7 @@
 
   // The last sign of life: a check-off or a message.
   const lastCheckIn = (client) => Math.max(Date.now() - client.seen * 36e5, getMessages(client).findLast((m) => m.from === "client")?.at ?? 0);
-  // The next workout that isn't finished yet, also when it is in the next program: [name, when, sessions, program id]
+  // The next workout that isn't finished yet, also when it is in the next program: [name, when, sessions]
   const nextUp = (client) => {
     const done = scoreDay(client, today())?.training === 100;
     for (const p of getPrograms(client)) {
@@ -645,7 +652,7 @@
       if (i < 0) continue;
       const date = addDays(p.start, i);
       const wait = daysBetween(today(), date);
-      return [p.days[i].sessions.map((w) => w.name).join(" + "), wait === 0 ? "today" : wait === 1 ? "tomorrow" : wait < 7 ? fmt(date, { weekday: "long" }) : shortDate(date), p.days[i].sessions, p.id];
+      return [p.days[i].sessions.map((w) => w.name).join(" + "), wait === 0 ? "today" : wait === 1 ? "tomorrow" : wait < 7 ? fmt(date, { weekday: "long" }) : shortDate(date), p.days[i].sessions];
     }
     return null;
   };
@@ -758,7 +765,7 @@
     dialog.innerHTML = `<form novalidate>
       <header><h2 id="${titleId}">${esc(title)}</h2><button class="icon-btn" type="button" data-close aria-label="Close">${icon("close")}</button></header>
       <div class="sheet-body">${body}</div>
-      <footer><p class="error" role="alert"></p><div class="actions"><button class="btn quiet" type="button" data-close>${esc(cancel)}</button><button class="btn${danger ? " final" : ""}" type="submit">${esc(submit)}</button></div></footer>
+      <footer><p class="error" role="alert"></p><div class="actions"><button class="btn quiet" type="button" data-close>${esc(cancel)}</button><button class="btn${danger ? " final" : ""}${danger === "red" ? " red" : ""}" type="submit">${esc(submit)}</button></div></footer>
     </form>`;
     document.body.append(dialog);
     const form = dialog.querySelector("form");
@@ -812,7 +819,11 @@
 
   // A line over time. Pointing at it, or the arrow keys, shows the date and value of the nearest point.
   // ticks: [value, label] pairs for the left side. say: how a value reads.
-  function trend(box, points, { name, say, ticks = [], height = 100, dots = false, end = "Today" }) {
+  // What a tooltip holds: a title, then one line per value. rows: [label, value], or just [text].
+  const tipHtml = (title, rows) => `<b>${esc(title)}</b>${rows.map(([label, value]) => `<span>${esc(label)}${value === undefined ? "" : `<strong>${esc(value)}</strong>`}</span>`).join("")}`;
+
+  // average: a second, fainter line through the same dates.
+  function trend(box, points, { name, say, ticks = [], height = 100, average = null, end = "Today" }) {
     const width = box.clientWidth;
     if (!width) return;
     if (!points.length) { box.innerHTML = '<p class="hint">Nothing to show for this period yet.</p>'; return; }
@@ -830,8 +841,9 @@
       ${ticks.map(([v, label]) => `<line class="grid" x1="${left}" x2="${width}" y1="${y(v)}" y2="${y(v)}"/><text x="0" y="${y(v) + 5}">${label}</text>`).join("")}
       <line class="base" x1="${ticks.length ? left : 0}" x2="${width}" y1="${base}" y2="${base}"/>
       <line class="cross" y1="4" y2="${base}" visibility="hidden"/>
+      ${average ? `<path class="average" d="${average.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join("")}"/>` : ""}
       <path class="line" d="${points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(p.value).toFixed(1)}`).join("")}"/>
-      ${dots ? points.map((p, i) => `<circle class="small-dot" cx="${x(i)}" cy="${y(p.value)}" r="3"/>`).join("") : ""}
+      ${points.map((p, i) => `<circle class="small-dot" cx="${x(i)}" cy="${y(p.value)}" r="${points.length > 35 ? 2 : 3}"/>`).join("")}
       <circle class="dot" cx="${x(last)}" cy="${y(points[last].value)}" r="5"/>
       ${total ? `<text x="${left}" y="${height - 5}">${shortDate(points[0].date)}</text>` : ""}<text x="${right}" y="${height - 5}" text-anchor="end">${points[last].date === today() ? end : shortDate(points[last].date)}</text>
     </svg><div class="tip" role="status" hidden></div>`;
@@ -847,10 +859,10 @@
       cross.setAttribute("visibility", on ? "visible" : "hidden");
       tip.hidden = !on;
       if (!on) return;
-      tip.textContent = `${dayDate(points[i].date)}: ${say(points[i].value)}`;
+      tip.innerHTML = tipHtml(dayDate(points[i].date), [[name, say(points[i].value)], ...(average ? [["7-day average", say(average[i])]] : [])]);
       const half = tip.offsetWidth / 2;
       tip.style.left = `${Math.min(Math.max(x(i), half), width - half)}px`;
-      tip.style.top = `${Math.max(y(points[i].value) - 44, -14)}px`;
+      tip.style.top = `${y(points[i].value) - tip.offsetHeight - 14}px`;
     };
     const follow = (e) => {
       const px = e.clientX - svg.getBoundingClientRect().left;
@@ -869,28 +881,48 @@
   }
   const pounds = (v) => `${v.toFixed(1)} lb`;
 
-  // The "..." menu with Archive and Delete, in the side panel and on a client's page.
-  const menuHtml = (client) => `<button class="icon-btn" type="button" popovertarget="clientMenu" aria-label="More actions for ${esc(client.name)}">${icon("more")}</button>
+  // The "Manage client" menu on a client's page.
+  const menuHtml = (client) => `<button class="outline manage" type="button" popovertarget="clientMenu">${icon("gear")}Manage client${icon("chevron")}</button>
           <div class="menu" id="clientMenu" popover>
+            <button type="button" data-menu="edit">Edit client info</button>
             <button type="button" data-menu="archive">${isArchived(client) ? "Restore client" : "Archive client"}</button>
-            <button type="button" data-menu="delete">Delete client</button>
+            <hr>
+            <button class="danger" type="button" data-menu="delete">Delete client</button>
           </div>`;
-  // archived runs after either change and again after Undo; deleted runs once the client is gone.
-  function wireMenu(root, getClient, { archived, deleted }) {
+  // edited runs after new details are saved, archived after either change and again after Undo, deleted once the client is gone.
+  function wireMenu(root, getClient, { edited, archived, deleted }) {
+    const refocus = () => root.querySelector("[popovertarget]").focus({ preventScroll: true }); // the header was redrawn
     root.addEventListener("click", (e) => {
       const act = e.target.closest("[data-menu]")?.dataset.menu;
       if (!act) return;
       $("clientMenu").hidePopover();
       const target = getClient();
+      if (act === "edit") {
+        return openSheet({
+          title: "Edit client info", submit: "Save", small: true,
+          body: `${personFields(target)}<div class="field"><label for="personGoal">Goal (optional)</label><input id="personGoal" type="text" maxlength="120" autocomplete="off" placeholder="Run a first 5K" value="${esc(target.goal)}"></div>`,
+          onSubmit: () => {
+            const wrong = personError(target);
+            if (wrong) return wrong;
+            const { name, email } = readPerson();
+            if (!saveIn(KEYS.info, target.id, { name, email, goal: $("personGoal").value.trim() })) return "Couldn't save. This browser's storage is full or blocked.";
+            allClients(); // puts the new details on the client
+            edited();
+            queueMicrotask(refocus); // once the form has closed
+            toast("Client info saved");
+          }
+        });
+      }
       if (act === "archive") {
         const away = !isArchived(target);
         if (!setArchived(target, away)) return;
         archived(false);
+        refocus();
         showUnread();
         return toast(`${target.name} ${away ? "archived" : "restored"}`, () => { setArchived(target, !away); archived(true); showUnread(); });
       }
       openSheet({
-        title: `Delete ${target.name}?`, submit: "Delete", small: true, danger: true,
+        title: `Delete ${target.name}?`, submit: "Delete", small: true, danger: "red",
         body: `<p>This removes ${target.their ?? "their"} program, history and messages. This can't be undone.</p>`,
         onSubmit: () => {
           if (!deleteClient(target)) return "Couldn't delete. This browser's storage is full or blocked.";
@@ -960,21 +992,23 @@
   const sameEmail = (a, b) => a.toLowerCase() === b.toLowerCase();
   const validEmail = (value) =>
     /^[a-z0-9_%+'-]+(\.[a-z0-9_%+'-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(value);
-  const emailError = (value) => {
+  // self: the client whose own email it is, when editing one.
+  const emailError = (value, self) => {
     if (!value) return "Enter an email address.";
     if (!validEmail(value)) return "Enter a full email address, like name@example.com.";
     if (getInvites().some((i) => sameEmail(i.email, value))) return "That email already has a pending invite.";
-    const known = allClients().find((c) => sameEmail(c.email, value));
+    const known = allClients().find((c) => c !== self && sameEmail(c.email, value));
     if (known) return isArchived(known) ? "That email belongs to an archived client. Restore them from the Archived filter on the dashboard." : "That email belongs to a client you already coach.";
     return "";
   };
   // Name and email in a form dialog.
-  const personHtml = `<div class="field"><label for="personName">Name</label><input id="personName" type="text" maxlength="60" autocomplete="off"></div>
-    <div class="field"><label for="personEmail">Email</label><input id="personEmail" type="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false"></div>`;
+  const personFields = ({ name = "", email = "" } = {}) => `<div class="field"><label for="personName">Name</label><input id="personName" type="text" maxlength="60" autocomplete="off" value="${esc(name)}"></div>
+    <div class="field"><label for="personEmail">Email</label><input id="personEmail" type="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(email)}"></div>`;
+  const personHtml = personFields();
   const NOT_SENT = '<p class="hint">Email isn\'t connected yet, so nothing is delivered.</p>';
-  const personError = () => {
+  const personError = (self) => {
     if (!$("personName").value.trim()) return invalid($("personName"), "Enter a name.");
-    const wrong = emailError($("personEmail").value.trim());
+    const wrong = emailError($("personEmail").value.trim(), self);
     return wrong && invalid($("personEmail"), wrong);
   };
   const readPerson = () => ({ name: $("personName").value.trim(), email: $("personEmail").value.trim(), sentAt: Date.now() });
@@ -1077,21 +1111,43 @@
 
   /* ================= Client profile ================= */
 
+  // Sample weights for lifts that are prescribed by effort (RPE and the like), where the client picks the weight.
+  const SAMPLE_WEIGHTS = { "bench press": 105, "incline bench press": 85, "back squat": 155, "front squat": 115, deadlift: 205, "romanian deadlift": 135, "trap bar deadlift": 155, "overhead press": 60, "dumbbell shoulder press": 30, "lat pulldown": 100, "seated row": 90, "leg press": 230, "hip thrust": 155, "triceps pushdown": 40 };
+  // The weight a client logged for an exercise they checked off: { load, loadUnit }, or null when none belongs to it.
+  // Sample clients start a program a little under the plan and add weight as the weeks go by.
+  const loggedWeight = (client, date, week, x) => {
+    const own = ["lb", "kg"].includes(x.loadUnit);
+    const plan = own ? x.load : x.loadUnit === "body" ? null : SAMPLE_WEIGHTS[x.exercise.trim().toLowerCase()];
+    if (!plan) return null;
+    const loadUnit = own ? x.loadUnit : "lb";
+    const checks = load(KEYS.log, {})[dayKey(client.id, date)];
+    if (plan <= 20 || (own && checks && !checks.includes(SAMPLE))) return { load: plan, loadUnit };
+    const step = loadUnit === "kg" ? 2.5 : 5;
+    const pace = 0.5 + rand(`${client.id}|${x.exercise}|pace`) * 0.5;
+    const offDay = rand(`${client.id}|${date}|${x.exercise}|off`) < 0.12 ? step : 0;
+    const most = Math.floor((plan * 1.2) / step) * step;
+    return { load: Math.max(step, Math.min(plan - (plan >= 100 ? 2 : 1) * step + Math.round(pace * (week - 1)) * step, most) - offDay), loadUnit };
+  };
+
   // copyButton(pillar): an extra button beside each title
-  const resultsHtml = (client, day, date, score, copyButton = () => "") => {
+  const resultsHtml = (client, day, date, week, score, copyButton = () => "") => {
     const checks = getChecks(client, date, day);
     const sampled = checks.includes(SAMPLE) || !load(KEYS.log, {})[dayKey(client.id, date)];
-    // Sample clients sometimes go a little lighter than prescribed.
+    // Sample clients sometimes eat a little differently than prescribed.
     const varies = (id, odds) => sampled && rand(`${client.id}|${date}|${id}|actual`) < odds;
-    const line = (id, title, asked, got, missed, tag = "", note = "") => {
+    const line = (id, title, asked, got, missed, tag = "", note = "", same = got === asked) => {
       const done = checks.includes(id);
-      const changed = done && got !== asked;
-      return `<tr class="${done ? (changed ? "changed" : "done") : "missed"}"><td><b>${tag ? `<span class="ex-tag">${tag}</span> ` : ""}${esc(title)}</b>${asked ? `<small>${esc(asked)}</small>` : ""}${note ? `<small class="cue">${esc(note)}</small>` : ""}</td><td>${done ? `<b>${changed ? "Done, changed" : "Done"}</b>${got ? `<small>${esc(got)}</small>` : ""}` : `<b>${missed}</b>`}</td></tr>`;
+      const changed = done && !same;
+      return `<tr class="${done ? (changed ? "changed" : "done") : "missed"}"><td><b>${tag ? `<span class="ex-tag">${tag}</span> ` : ""}${esc(title)}</b>${asked ? `<small>${esc(asked)}</small>` : ""}${note ? `<small class="cue">${esc(note)}</small>` : ""}</td><td>${done ? `<b>${changed ? "Done, changed" : "Done"}</b>${got ? `<small>${esc(got)}</small>` : ""}` : `<b>${date === today() ? "Not yet" : missed}</b>`}</td></tr>`;
     };
     const rows = {
       training: day.sessions.flatMap((w) => {
         const blocks = layoutOf(w);
-        const did = ({ x, tag }, group) => line(`x:${x.id}`, x.exercise, exerciseText(x, group), exerciseText(["lb", "kg"].includes(x.loadUnit) && x.load > 20 && varies(x.id, 0.3) ? { ...x, load: x.load - 5 } : x, group), "Missed", tag, x.note);
+        const did = ({ x, tag }, group) => {
+          const used = loggedWeight(client, date, week, x);
+          // A weight logged for "RPE 8" is the answer to it, not a change of plan.
+          return line(`x:${x.id}`, x.exercise, exerciseText(x, group), exerciseText({ ...x, ...used }, group), "Missed", tag, x.note, !used || used.loadUnit !== x.loadUnit || used.load === x.load);
+        };
         const title = (text, kind) => `<tr class="${kind}"><th colspan="2" scope="colgroup">${esc(text)}</th></tr>`;
         return [day.sessions.length > 1 && title(w.name, "of-session"), ...blocks.flatMap((b) => [hasBlocks(blocks) && title(b.label, "of-block"),
           ...b.entries.flatMap((e) => (e.group ? [title(groupText(e.group), "of-group"), ...e.items.map((i) => did(i, e.group))] : did(e)))])].filter(Boolean);
@@ -1111,25 +1167,27 @@
       $("main").innerHTML = '<h1>Client not found</h1><p class="hint">This client was deleted, or the link is wrong. <a href="index.html">Back to dashboard</a></p>';
       return;
     }
-    document.title = `${client.name} | RIUP Coach`;
     const TABS = [["overview", "Overview"], ["program", "Program"], ["checkins", "Check-ins"], ["messages", "Messages"]];
     let tab = null;
-    let picked = null;      // the program Overview and Check-ins show: its id, "all", or null for the current one
+    let picked = null;      // the program Overview and Check-ins show: its id, or null for the current one
     let openDate = null;    // the check-in that is unfolded
     let openWeeks = null;   // the weeks that are unfolded, or null for just the newest one
     let filter = "all";     // which check-ins are listed
     let view = "list";      // or "calendar"
+    let onlyWeek = null;    // check-ins of just this week, after a click on it in Overview
+    const range = { adherence: "program", weight: "program", lifts: "program", mood: "program" }; // what each card covers
     let month = null;       // the month the calendar shows, like "2026-12"
-    let planner = null;     // the calendar, built the first time its tab opens
+    let planner = false;    // the calendar is built the first time its tab opens
 
     const drawHead = () => {
+      document.title = `${client.name} | RIUP Coach`;
       const p = getProgram(client);
       const coming = comingUp(client);
       const next = coming?.id === p.id ? null : coming;
       $("profileHead").innerHTML = `${avatar(client)}
         <div><div class="title-row"><h1>${esc(client.name)}</h1>${isArchived(client) ? '<span class="info-tag">Archived</span>' : statusTag(summarize(client).status)}</div>
-          <p><strong>${esc(p.name)}</strong> · ${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p>${next ? `<p class="next-program">Next: ${esc(next.name)}, <span class="when">${shortDate(dayOne(next))}</span></p>` : ""}</div>
-        <div class="actions"><button class="btn" id="newProgram" type="button">New program</button><button class="btn quiet" id="saveTemplate" type="button">Save as template</button>${menuHtml(client)}</div>`;
+          <p><strong>${esc(p.name)}</strong> · ${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p>${next ? `<p class="next-program">Next: ${esc(next.name)}, <span class="when">${shortDate(dayOne(next))}</span></p>` : ""}${client.goal ? `<p class="client-goal">Goal: ${esc(client.goal)}</p>` : ""}</div>
+        <div class="actions">${menuHtml(client)}</div>`;
       $("tabs").innerHTML = TABS.map(([id, label]) => `<button type="button" role="tab" id="for-${id}" data-go="${id}" aria-controls="tab-${id}" aria-selected="${id === tab}"${id === tab ? "" : ' tabindex="-1"'}>${label}${id === "messages" && isUnread(client) ? '<i class="dot"><span class="visually-hidden"> unread</span></i>' : ""}</button>`).join("");
     };
 
@@ -1140,18 +1198,15 @@
       const of = (status) => list.filter((p) => statusOf(p) === status);
       const now = getProgram(client).id;
       const say = { Current: () => "current", Upcoming: (p) => `starts ${shortDate(dayOne(p))}`, Past: rangeOf };
-      return `<label class="range-pick"><span class="visually-hidden">Program to show</span><select id="programPick">${[...of("Current"), ...of("Upcoming"), ...of("Past").reverse()].map((p) => `<option value="${p.id}"${p.id === (picked ?? now) ? " selected" : ""}>${esc(p.name)} (${say[statusOf(p)](p)})</option>`).join("")}<option value="all"${picked === "all" ? " selected" : ""}>All time</option></select></label>`;
+      return `<label class="range-pick"><span class="visually-hidden">Program to show</span><select id="programPick">${[...of("Current"), ...of("Upcoming"), ...of("Past").reverse()].map((p) => `<option value="${p.id}"${p.id === (picked ?? now) ? " selected" : ""}>${esc(p.name)} (${say[statusOf(p)](p)})</option>`).join("")}</select></label>`;
     };
-    // The program picked (null for all time), the days it covers so far, and the check-ins on them, newest first.
+    // The program picked, the days it covers so far, and the check-ins on them, newest first.
     const showing = () => {
       const list = getPrograms(client);
-      if (picked !== "all" && !find(list, picked)) picked = null; // removed, or never picked
-      const p = picked === "all" ? null : find(list, picked) ?? getProgram(client);
+      if (!find(list, picked)) picked = null; // removed, or never picked
+      const p = find(list, picked) ?? getProgram(client);
       const all = checkIns(client);
-      const days = p ? all.filter((d) => d.program.id === p.id) : all;
-      const from = p ? firstResult(p) : all.at(-1)?.date ?? today();
-      const to = p && endOf(p) < today() ? endOf(p) : today();
-      return { list, p, all, from, to, days };
+      return { list, p, all, from: firstResult(p), to: endOf(p) < today() ? endOf(p) : today(), days: all.filter((d) => d.program.id === p.id) };
     };
     const between = (from, to) => `<span class="when">${shortDate(from)} to ${shortDate(to)}</span>`;
     // Today only counts once it's over.
@@ -1164,100 +1219,213 @@
 
     /* ----- Overview ----- */
 
-    const bar = (label, name, avg, dates, { running, empty = "no results" } = {}) => {
-      const said = `${name}${running ? " so far" : ""}${dates ? `, ${dates}` : ""}: ${avg.overall === null ? empty : `${avg.overall}%. ${PILLARS.map(([key, title]) => `${title} ${avg[key] === null ? "none" : `${avg[key]}%`}`).join(", ")}`}`;
-      return `<li${running ? ' class="running"' : ""} tabindex="0" role="img" aria-label="${said}"><b>${avg.overall === null ? "" : `${avg.overall}%`}</b><span>${avg.overall === null ? "" : PILLARS.map(([key]) => `<i class="p-${key}" style="height:${avg[key] ?? 0}%"></i>`).join("")}</span><small>${label}</small></li>`;
-    };
-    // One group of bars per week of a program, or per program for all time.
-    const barsHtml = ({ list, p, days }) => {
-      const average = (rows) => averageScores(finished(rows).map((d) => d.score));
-      if (!p) return list.filter((x) => dayOne(x) <= today()).map((x) => bar(esc(x.name), esc(x.name), average(days.filter((d) => d.program.id === x.id)), rangeOf(x), { running: statusOf(x) === "Current" })).join("");
-      return weeksOf(p).map(([start, end], w) => bar(w + 1, `Week ${w + 1}`, average(days.filter((d) => d.date >= start && d.date <= end)), `${shortDate(start)} to ${shortDate(end)}`, { running: start <= today() && end >= today(), empty: start > today() ? "upcoming" : "no results" })).join("");
-    };
     // The first and last day of each week.
     const weeksOf = (p) => Array.from({ length: weeksIn(p) }, (_, w) => [addDays(p.start, w * 7), addDays(p.start, w * 7 + 6)]);
     const countMood = (days, mood) => days.filter((d) => d.mood === mood).length;
     const usualMood = (days) => days.map((d) => d.mood).reduce((best, m) => (countMood(days, m) > countMood(days, best) ? m : best)); // a tie goes to the latest
-    // One dot per week, on the line of the mood that came up most.
-    const moodHtml = ({ p, from, to, days }) => {
-      const first = mondayOf(from);
-      const weeks = p ? weeksOf(p) : Array.from({ length: Math.floor(daysBetween(first, to) / 7) + 1 }, (_, w) => [addDays(first, w * 7), addDays(first, w * 7 + 6)]);
-      return `<div class="week-chart mood-chart${p ? "" : " dated"}"><div class="mood-lines" aria-hidden="true">${[...MOODS].reverse().map((m) => `<span>${m.label}</span>`).join("")}</div><ol>${weeks.map(([start, end], w) => {
-        const rows = days.filter((d) => d.date >= start && d.date <= end);
-        const mood = rows.length ? usualMood(rows) : null;
-        const running = start <= today() && end >= today();
-        const said = `${p ? `Week ${w + 1}, ` : ""}${shortDate(start)} to ${shortDate(end)}: ${mood ? `mostly ${mood.label}. ${[...MOODS].reverse().filter((m) => countMood(rows, m)).map((m) => `${m.label} ${plural(countMood(rows, m), "day")}`).join(", ")}` : start > today() ? "upcoming" : "no check-ins"}`;
-        return `<li${running ? ' class="running"' : ""} tabindex="0" role="img" aria-label="${said}"><span>${mood ? `<i style="--level:${MOODS.indexOf(mood)}"></i>` : ""}</span><small>${p ? w + 1 : shortDate(start)}</small></li>`;
-      }).join("")}</ol><div class="tip" hidden></div></div>`;
+    const averageOf = (days) => averageScores(finished(days).map((d) => d.score));
+    const within = (days, from, to) => days.filter((d) => d.date >= from && d.date <= to);
+    const signed = (n, unit) => `${n > 0 ? "+" : n < 0 ? "\u2212" : ""}${Math.abs(n)}${unit}`;
+    const round1 = (n) => Math.round(n * 10) / 10;
+
+    // The dates a card covers. "This week" and "Last 4 weeks" are whole weeks of the program, up to today or its last day.
+    const periodOf = ({ from, to, days }, id) => {
+      const week = mondayOf(to);
+      const start = { week, month: addDays(week, -21), program: from }[range[id]];
+      const first = start > from ? start : from;
+      return { from: first, to, days: within(days, first, to) };
+    };
+    // An element with a tooltip: data-tip holds the title and the lines, for screen readers it's the label.
+    const tipFor = (title, rows) => `data-tip="${esc(JSON.stringify([title, rows]))}" aria-label="${esc(`${title}. ${rows.map((row) => row.join(" ")).join(", ")}`)}"`;
+
+    const timelineHtml = ({ p, from, to }) => {
+      let [due, done] = [0, 0];
+      p.days.forEach((day, i) => {
+        const date = addDays(p.start, i);
+        if (!day?.sessions.length || date < from || date > to) return;
+        const checks = getChecks(client, date, day);
+        day.sessions.filter((w) => w.exercises.length).forEach((w) => {
+          const did = didSession(w, checks);
+          if (did) done += 1;
+          if (did || date < today()) due += 1; // today's workout isn't late yet
+        });
+      });
+      const [first, last] = [dayOne(p), endOf(p)];
+      const through = Math.round(((daysBetween(first, to) + 1) / (daysBetween(first, last) + 1)) * 100);
+      return `<section class="timeline" aria-label="Program timeline"><div><strong>${placeOf(p)}</strong>
+          <div class="timeline-bar" role="progressbar" aria-label="Through the program" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${through}"><i style="width:${through}%"></i></div>
+          <p class="when"><span>${shortDate(first)}</span><span>${shortDate(last)}</span></p></div>
+        <p class="timeline-done"><span>Workouts done</span> <strong>${done} of ${due}</strong></p></section>`;
     };
 
-    const drawWeight = ({ from, to }) => {
+    /* Card 1: is the work getting done? */
+    const adherenceHtml = (now, period) => {
+      const { list, p, all, days } = now;
+      const kind = range.adherence;
+      const over = statusOf(p) === "Past";
+      const avg = averageOf(period.days);
+      // The same stretch before this one. For a whole program that is the program before it.
+      const earlier = kind === "program" && list.findLast((x) => endOf(x) < now.from && all.some((d) => d.program.id === x.id));
+      const before = averageOf(kind === "program" ? (earlier ? all.filter((d) => d.program.id === earlier.id) : []) : within(days, addDays(mondayOf(period.from), kind === "week" ? -7 : -28), addDays(mondayOf(period.from), -1)));
+      const by = avg.overall === null || before.overall === null ? null : avg.overall - before.overall;
+      const versus = kind === "program" ? earlier?.name : kind === "month" ? "the 4 weeks before" : over ? "the week before" : "last week";
+      const weeks = weeksOf(p);
+      const columns = kind === "week"
+        ? Array.from({ length: 7 }, (_, i) => addDays(mondayOf(period.to), i)).map((date) => {
+          const d = days.find((x) => x.date === date);
+          return { week: Math.floor(daysBetween(p.start, date) / 7), date, now: date === today(), later: date > today() && date <= endOf(p), rest: d?.day.rest, avg: averageScores([d?.score]), label: `${fmt(date, { weekday: "short" })}<br>${toDate(date).getDate()}`, title: `${dayDate(date)}${date === today() ? ", so far" : ""}` };
+        })
+        : weeks.map(([from, to], w) => ({ week: w, now: from <= today() && to >= today(), later: from > today(), avg: averageOf(within(days, from, to)), label: w + 1, title: `Week ${w + 1}, ${shortDate(from)} to ${shortDate(to)}`, from, to })).filter((col) => kind === "program" || (col.to >= period.from && col.from <= period.to));
+      const cell = (col, [key, name]) => {
+        const value = col.avg[key];
+        if (col.later) return `<td><span class="heat later"><span class="visually-hidden">${esc(col.title)}, upcoming</span></span></td>`;
+        if (col.avg.overall === null) return '<td><span class="heat none">\u2013</span></td>';
+        const text = value === null ? (col.rest && key === "training" ? "Rest" : "\u2013") : `${value}%`;
+        // The shades skip the middle, where neither light nor dark text would be easy to read.
+        const shade = value === null ? 0 : value < 70 ? Math.round(6 + value * 0.62) : Math.round(78 + (value - 70) * 0.73);
+        const rows = [["Overall", `${col.avg.overall}%`], ...PILLARS.map(([id, title]) => [title, col.avg[id] === null ? (id === "training" && col.rest ? "Rest" : "None") : `${col.avg[id]}%`])];
+        return `<td><button type="button" class="heat p-${key}${value === null ? " none" : value < 70 ? "" : " strong"}" style="--shade:${shade}%" data-week-cell="${col.week}"${col.date ? ` data-day="${col.date}"` : ""} ${tipFor(col.title, rows).replace('aria-label="', `aria-label="${name} ${text}. `)}>${text}</button></td>`;
+      };
+      return `${avg.overall === null ? '<p class="hint adherence-now">The first number shows up after a full day.</p>' : `<p class="adherence-now"><strong class="big">${avg.overall}%</strong>${by === null ? "" : ` <span class="change${by ? (by > 0 ? " up" : " down") : ""}">${signed(by, "%")} vs ${esc(versus)}</span>`}</p>`}
+        <div class="heat-scroll"><table class="heat-table${columns.length > 8 ? " many" : ""}"><thead><tr><th scope="col">${kind === "week" ? "Day" : "Week"}</th>${columns.map((col) => `<th scope="col"${col.now ? ' class="now"' : ""}><span>${col.label}</span></th>`).join("")}</tr></thead>
+        <tbody>${PILLARS.map((x) => `<tr><th scope="row" class="p-${x[0]}">${icon(x[2])}<span>${x[1]}</span></th>${columns.map((col) => cell(col, x)).join("")}</tr>`).join("")}</tbody></table></div>`;
+    };
+
+    /* Card 2: is it working? */
+    const weightHtml = (now, { from, to }) => {
       const points = weighIns(client, from).filter((x) => x.date <= to);
+      if (!points.length) return '<p class="hint">No weigh-ins for these dates.</p>';
+      const change = round1(points.at(-1).value - points[0].value);
+      const days = daysBetween(points[0].date, points.at(-1).date);
+      const figures = [["Start", pounds(points[0].value)], ["Current", pounds(points.at(-1).value)], ["Change", signed(change, " lb")], ["Avg per week", days < 7 ? "\u2013" : signed(round1(change / (days / 7)), " lb/week")]];
+      return `<dl class="figures">${figures.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join("")}</dl><div class="trend" id="weightChart"></div><p class="line-key"><span>Weigh-in</span><span>7-day average</span></p>`;
+    };
+    const drawWeight = (now) => {
+      const { from, to } = periodOf(now, "weight");
+      if (!$("weightChart")) return;
+      const all = weighIns(client, addDays(from, -6)).filter((x) => x.date <= to);
+      const points = all.filter((x) => x.date >= from);
+      const smooth = points.map(({ date }) => { const near = all.filter((x) => x.date <= date && x.date > addDays(date, -7)); return near.reduce((sum, x) => sum + x.value, 0) / near.length; });
       const values = points.map((x) => x.value);
       // At least 5 lb of room above and below, on round numbers, so small changes look small.
       const [low, high] = [Math.min(...values) - 5, Math.max(...values) + 5];
       const step = [5, 10, 20, 50].find((n) => (Math.ceil(high / n) - Math.floor(low / n)) <= 5) ?? 100;
       const ticks = [];
-      if (points.length) for (let v = Math.floor(low / step) * step; v < high + step; v += step) ticks.push([v, `${v} lb`]);
-      trend($("weightChart"), points, { name: "Weight", say: pounds, height: 210, ticks });
-      const change = points.length ? Math.round((values.at(-1) - values[0]) * 10) / 10 : 0;
-      $("weightNow").innerHTML = points.length ? `<strong>${pounds(values.at(-1))}</strong> <span class="hint">${change === 0 ? "no change" : `${change < 0 ? "down" : "up"} ${Math.abs(change)} lb`} since <span class="when">${shortDate(points[0].date)}</span></span>` : "";
+      for (let v = Math.floor(low / step) * step; v < high + step; v += step) ticks.push([v, `${v} lb`]);
+      trend($("weightChart"), points, { name: "Weight", say: pounds, height: 200, ticks, average: smooth });
     };
-    // The average, and how it compares with the program before.
-    const progressHtml = ({ list, p, all, from, to, days }) => {
-      const avg = averageScores(finished(days).map((d) => d.score));
-      if (avg.overall === null) return '<p class="hint">Progress shows up after the first full day.</p>';
-      const earlier = p && list.findLast((x) => endOf(x) < from && all.some((d) => d.program.id === x.id));
-      const before = earlier ? averageScores(all.filter((d) => d.program.id === earlier.id).map((d) => d.score)) : {};
-      const change = (key) => {
-        const by = avg[key] === null || (before[key] ?? null) === null ? null : avg[key] - before[key];
-        return by === null ? "" : `<span class="change${by ? (by > 0 ? " up" : " down") : ""}" title="It was ${before[key]}% in ${esc(earlier.name)}">${by > 0 ? "+" : ""}${by}%</span>`;
+
+    /* Card 3: is strength going up? */
+    // The big lifts come first, then whatever is heaviest.
+    const BIG_LIFTS = [/^(back |barbell )?squat/i, /^bench press/i, /^(trap bar )?deadlift/i, /^(overhead|military) press/i, /^(front|goblet|dumbbell) squat/i, /press|row|pulldown|thrust|deadlift|lunge|squat/i];
+    const liftsHtml = ({ p, days }, { from, to }) => {
+      const lifts = new Map(); // name: its logs, oldest first, with the best weight of each day
+      [...days].reverse().forEach((d) => {
+        const checks = getChecks(client, d.date, d.day);
+        exercisesOf(d.day).filter((x) => checks.includes(`x:${x.id}`)).forEach((x) => {
+          const used = loggedWeight(client, d.date, d.week, x);
+          if (!used) return;
+          const key = `${x.exercise.trim().toLowerCase()}|${used.loadUnit}`;
+          const lift = lifts.get(key) ?? { name: x.exercise, unit: used.loadUnit, logs: [] };
+          lifts.set(key, lift);
+          if (lift.logs.at(-1)?.date === d.date) lift.logs.at(-1).load = Math.max(lift.logs.at(-1).load, used.load);
+          else lift.logs.push({ date: d.date, load: used.load });
+        });
+      });
+      const best = (logs) => Math.max(...logs.map((x) => x.load));
+      const rank = (lift) => { const at = BIG_LIFTS.findIndex((like) => like.test(lift.name)); return at < 0 ? BIG_LIFTS.length : at; };
+      const top = [...lifts.values()].sort((a, b) => rank(a) - rank(b) || best(b.logs) - best(a.logs)).slice(0, 4);
+      if (!top.length) return `<p class="hint">No weights logged in ${esc(p.name)} yet.</p>`;
+      const row = ({ name, unit, logs }) => {
+        const shown = logs.filter((x) => x.date >= from && x.date <= to);
+        if (!shown.length) return `<tr><th scope="row">${esc(name)}</th><td colspan="4" class="hint">Not logged on these dates</td></tr>`;
+        const change = best(shown) - shown[0].load;
+        return `<tr><th scope="row">${esc(name)}</th><td>${shown[0].load} ${unit}</td><td><b>${best(shown)} ${unit}</b></td><td class="change${change > 0 ? " up" : ""}">${change ? signed(change, ` ${unit}`) : "Same"}</td><td>${sparkHtml(name, unit, shown)}</td></tr>`;
       };
-      return `<div class="since"><p><strong class="big">${avg.overall}%</strong>${change("overall")}<span class="hint">average, ${between(from, to)}</span></p><div class="averages">${PILLARS.map((x) => `<div>${pillarBar(x, avg[x[0]], true)}${change(x[0])}</div>`).join("")}</div></div>
-        ${earlier ? `<p class="hint compared">Change compared with ${esc(earlier.name)}</p>` : ""}`;
+      return `<table class="lifts"><thead><tr><th scope="col">Lift</th><th scope="col">Start</th><th scope="col">Best</th><th scope="col">Change</th><th scope="col"><span class="visually-hidden">Trend</span></th></tr></thead><tbody>${top.map(row).join("")}</tbody></table>`;
+    };
+    const sparkHtml = (name, unit, logs) => {
+      const loads = logs.map((x) => x.load);
+      const [low, high] = [Math.min(...loads), Math.max(...loads)];
+      const span = Math.max(high - low, 10); // a 5 lb step shouldn't look like a leap
+      const at = logs.map((x, i) => [logs.length > 1 ? 5 + (i / (logs.length - 1)) * 80 : 85, 14 - ((x.load - (low + high) / 2) / span) * 18]);
+      return `<svg class="spark-line" viewBox="0 0 90 28" role="img" tabindex="0" ${tipFor(name, logs.slice(-6).map((x) => [shortDate(x.date), `${x.load} ${unit}`]))}><path d="${at.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join("")}"/><circle cx="${at.at(-1)[0]}" cy="${at.at(-1)[1]}" r="3.5"/></svg>`;
+    };
+
+    /* Card 4: how does it feel? */
+    const moodHtml = ({ p }, { from, to, days }) => {
+      if (!days.length) return '<p class="hint">No check-ins for these dates.</p>';
+      const moods = [...MOODS].reverse().map((mood) => ({ ...mood, count: countMood(days, mood) }));
+      const weeks = weeksOf(p).map(([start], w) => [w, Array.from({ length: 7 }, (_, i) => addDays(start, i)).filter((date) => date <= to)]).filter(([, dates]) => dates.length && dates.at(-1) >= from);
+      const one = (date) => {
+        const d = days.find((x) => x.date === date);
+        if (!d) return "<li></li>";
+        return `<li class="m-${d.mood.id}${d.note ? " noted" : ""}" role="img" tabindex="0" ${tipFor(dayDate(date), [["Mood", d.mood.label], ...(d.note ? [[`"${d.note}"`]] : [])])}>${face(d.mood)}</li>`;
+      };
+      return `<div class="mood-bar">${moods.filter((m) => m.count).map((m) => `<i class="m-${m.id}" style="flex-grow:${m.count}" role="img" ${tipFor(m.label, [["Days", m.count], ["Share", `${Math.round((m.count / days.length) * 100)}%`]])}></i>`).join("")}</div>
+        <p class="mood-key">${moods.map((m) => `<span class="m-${m.id}">${m.label} <b>${m.count}</b></span>`).join("")}</p>
+        <div class="mood-weeks">${weeks.map(([w, dates]) => `<div><small>Week ${w + 1}</small><ul aria-label="Week ${w + 1}">${dates.map(one).join("")}</ul></div>`).join("")}</div>`;
+    };
+
+    const CARDS = { adherence: ["Adherence", adherenceHtml], weight: ["Weight", weightHtml], lifts: ["Lifts", liftsHtml], mood: ["Mood", moodHtml] };
+    const drawCard = (id, now) => {
+      const [title, html] = CARDS[id];
+      const period = periodOf(now, id);
+      const ranges = [["week", statusOf(now.p) === "Past" ? "Last week" : "This week"], ["month", "Last 4 weeks"], ["program", "Program"]];
+      const card = $(`card-${id}`);
+      card.innerHTML = `<div class="card-head"><div><h2>${title}</h2><p class="hint">${shortDate(period.from)}${period.from === period.to ? "" : ` to ${shortDate(period.to)}`}</p></div>
+        <div class="segments small" role="group" aria-label="${title}: dates to show">${ranges.map(([key, label]) => `<button type="button" data-range="${key}" aria-pressed="${key === range[id]}">${label}</button>`).join("")}</div></div>${html(now, period)}`;
+      if (id === "weight") drawWeight(now);
+      const running = card.querySelector(".heat-table .now");
+      if (running) card.querySelector(".heat-scroll").scrollLeft = running.offsetLeft - card.clientWidth / 2; // only matters when the weeks don't all fit
     };
 
     const drawOverview = () => {
       const now = showing();
-      const { p } = now;
       const mood = getMood(client);
-      const next = nextUp(client);
-      const top = `<div class="tab-top"><dl class="facts"><div><dt>Mood today</dt><dd class="mood-cell">${face(mood)}${mood.label}</dd></div><div><dt>Last check-in</dt><dd>${ago(lastCheckIn(client))}</dd></div><div><dt>Next up</dt><dd>${nextHtml(client)}</dd></div></dl>${pickHtml()}</div>`;
-      if (p && statusOf(p) === "Upcoming") { $("tab-overview").innerHTML = top + waitingHtml(p); return; }
-      const showNext = next && (!p || next[3] === p.id);
-      $("tab-overview").innerHTML = `${top}
-      <div class="overview">
-        <section><div class="section-head"><h2>Progress</h2></div>${progressHtml(now)}</section>
-        <section><div class="section-head"><h2>${p ? `${esc(p.name)} \u00b7 week by week` : "All time \u00b7 by program"}</h2><p class="legend">${PILLARS.map(([key, label]) => `<span class="p-${key}">${label}</span>`).join("")}</p></div><div class="week-chart${p ? "" : " programs"}"><ol>${barsHtml(now)}</ol><div class="tip" hidden></div></div></section>
-        <section><div class="section-head"><h2>Weight</h2></div><p id="weightNow"></p><div class="trend" id="weightChart"></div></section>
-        <section><div class="section-head"><h2>Mood</h2><span class="hint">Most common each week</span></div>${moodHtml(now)}</section>
-        ${showNext ? `<section class="next-workout"><div class="section-head"><h2>Next workout</h2><span class="when">${next[1][0].toUpperCase()}${next[1].slice(1)}</span></div>${next[2].length === 1 ? `<h4>${esc(next[0])}</h4>` : ""}<div class="plans">${planHtml(next[2])}</div></section>` : ""}
-      </div>`;
-      $("tab-overview").querySelectorAll(".week-chart ol").forEach((list) => {
-        const running = list.querySelector(".running");
-        if (running) list.scrollLeft = running.offsetLeft - list.clientWidth / 2; // only matters when they don't all fit
-      });
-      drawWeight(now);
+      const waiting = statusOf(now.p) === "Upcoming";
+      $("tab-overview").innerHTML = `<div class="tab-top"><dl class="facts"><div><dt>Mood today</dt><dd class="mood-cell">${face(mood)}${mood.label}</dd></div><div><dt>Last check-in</dt><dd>${ago(lastCheckIn(client))}</dd></div><div><dt>Next up</dt><dd>${nextHtml(client)}</dd></div></dl>${pickHtml()}</div>
+        ${waiting ? waitingHtml(now.p) : `${timelineHtml(now)}<div class="overview">${Object.keys(CARDS).map((id) => `<section id="card-${id}" aria-label="${CARDS[id][0]}"></section>`).join("")}</div><div class="tip" id="overviewTip" hidden></div>`}`;
+      if (!waiting) Object.keys(CARDS).forEach((id) => drawCard(id, now));
     };
-    // The bars of a chart share one tooltip, and so do the mood dots.
-    const weekTip = (e) => {
-      $("tab-overview").querySelectorAll(".week-chart .tip").forEach((tip) => { tip.hidden = true; });
-      const bar = ["pointerover", "focusin"].includes(e.type) && e.target.closest(".week-chart li");
-      if (!bar) return;
-      const chart = bar.closest(".week-chart");
-      const tip = chart.querySelector(".tip");
-      tip.hidden = false;
-      tip.textContent = bar.getAttribute("aria-label");
+    $("tab-overview").addEventListener("click", (e) => {
+      const button = e.target.closest("[data-range]");
+      if (button) {
+        const id = button.closest("section").id.slice(5);
+        range[id] = button.dataset.range;
+        drawCard(id, showing());
+        return $(`card-${id}`).querySelector(`[data-range="${range[id]}"]`).focus({ preventScroll: true });
+      }
+      const cell = e.target.closest("[data-week-cell]");
+      if (!cell) return;
+      onlyWeek = Number(cell.dataset.weekCell) + 1;
+      filter = "all";
+      view = "list";
+      openWeeks = null;
+      openDate = cell.dataset.day ?? null;
+      go("checkins", () => $("tab-checkins").querySelector("[data-every-week]").focus({ preventScroll: true }));
+    });
+    // One tooltip serves the cells, faces and small charts. The weight chart has its own, which follows the pointer.
+    const showTip = (e) => {
+      const tip = $("overviewTip");
+      if (!tip) return;
+      const target = ["pointerover", "focusin"].includes(e.type) && e.target.closest("[data-tip]");
+      tip.hidden = !target;
+      if (!target) return;
+      tip.innerHTML = tipHtml(...JSON.parse(target.dataset.tip));
+      const box = target.getBoundingClientRect();
       const half = tip.offsetWidth / 2;
-      const middle = bar.getBoundingClientRect().left - chart.getBoundingClientRect().left + bar.offsetWidth / 2;
-      tip.style.left = `${Math.min(Math.max(middle, half), Math.max(chart.clientWidth - half, half))}px`;
+      tip.style.left = `${Math.min(Math.max(box.left + box.width / 2, half + 8), document.documentElement.clientWidth - half - 8)}px`;
+      tip.style.top = `${box.top - tip.offsetHeight - 8 < 8 ? box.bottom + 8 : box.top - tip.offsetHeight - 8}px`;
     };
-    ["pointerover", "pointerleave", "focusin", "focusout"].forEach((type) => $("tab-overview").addEventListener(type, weekTip));
+    ["pointerover", "pointerleave", "focusin", "focusout"].forEach((type) => $("tab-overview").addEventListener(type, showTip));
+    document.addEventListener("scroll", () => { if ($("overviewTip")) $("overviewTip").hidden = true; }, true);
     $("main").addEventListener("change", (e) => {
       if (e.target.id === "programPick") pick(e.target.value);
     });
     const pick = (id) => {
       picked = id;
+      onlyWeek = null;
       openWeeks = null;
       month = null;
       DRAW[tab]();
@@ -1271,7 +1439,7 @@
     const faceOnly = (mood) => `<span class="mood-cell" title="${mood.label}">${face(mood)}<span class="visually-hidden">Mood ${mood.label}</span></span>`;
     const flagHtml = (d) => (d.flags.length ? `<span class="flag${d.flags.length === 1 && d.note ? " note" : ""}" title="${d.flags.join(", ")}">${icon("flag")}<span class="visually-hidden">Needs attention: ${d.flags.join(", ")}</span></span>` : "<span></span>");
     // What unfolds for a day, in the list and under the calendar.
-    const dayDetail = (d) => `<div class="ci-results"><p class="ci-facts"><strong>${d.date === today() ? `${percent(d.score.overall)} so far` : percent(d.score.overall)}</strong><span class="mood-cell">${face(d.mood)}${d.mood.label}</span><span>${d.weight === null ? "No weight" : pounds(d.weight)}</span>${d.flags.length ? `<span class="hint">${d.flags.join(" \u00b7 ")}</span>` : ""}</p>${resultsHtml(client, d.day, d.date, d.score)}</div>`;
+    const dayDetail = (d) => `<div class="ci-results"><p class="ci-facts"><strong>${d.date === today() ? `${percent(d.score.overall)} so far` : percent(d.score.overall)}</strong><span class="mood-cell">${face(d.mood)}${d.mood.label}</span><span>${d.weight === null ? "No weight" : pounds(d.weight)}</span>${d.flags.length ? `<span class="hint">${d.flags.join(" \u00b7 ")}</span>` : ""}</p>${resultsHtml(client, d.day, d.date, d.week, d.score)}</div>`;
 
     const dayRow = (d) => {
       const open = d.date === openDate;
@@ -1297,7 +1465,7 @@
       const start = addDays(program.start, (week - 1) * 7);
       return `<li class="ci-week${open ? " open" : ""}" data-week="${group.key}">
         <button class="ci-week-head" type="button" aria-expanded="${open}">${icon("chevron")}
-          <span class="ci-title"><b>Week ${week}</b> \u00b7 ${between(start, addDays(start, 6))}${picked === "all" ? `<small>${esc(program.name)}</small>` : ""}</span>
+          <span class="ci-title"><b>Week ${week}</b> \u00b7 ${between(start, addDays(start, 6))}</span>
           <strong class="ci-score">${percent(avg.overall)}</strong>
           <span class="ci-pillars">${PILLARS.map((x) => pillarBar(x, avg[x[0]], false)).join("")}</span>
           <span class="mood-cell" title="Most common mood">${face(mood)}<span class="ci-mood">${mood.label}</span></span>
@@ -1329,8 +1497,8 @@
 
     const drawCheckIns = () => {
       const { p, from, to, days: raw } = showing();
-      if (p && statusOf(p) === "Upcoming") { $("tab-checkins").innerHTML = `<div class="tab-top">${pickHtml()}</div>${waitingHtml(p)}`; return; }
-      const days = raw.map((d) => ({ ...d, flags: flagsOf(client, d) }));
+      if (statusOf(p) === "Upcoming") { $("tab-checkins").innerHTML = `<div class="tab-top">${pickHtml()}</div>${waitingHtml(p)}`; return; }
+      const days = raw.filter((d) => !onlyWeek || d.week === onlyWeek).map((d) => ({ ...d, flags: flagsOf(client, d) }));
       const test = { all: () => true, flagged: (d) => d.flags.length > 0, notes: (d) => !!d.note, missed: (d) => d.flags.includes("Missed workout") };
       const matches = test[filter];
       const groups = [];
@@ -1345,7 +1513,7 @@
       // Normally just the current week is open. A filter opens every week it finds something in.
       openWeeks ??= new Set((filter === "all" ? found.slice(0, 1) : found).map((g) => g.key));
       const none = !days.length ? "No check-ins yet." : { flagged: "Nothing flagged.", notes: "No notes.", missed: "No missed workouts." }[filter];
-      $("tab-checkins").innerHTML = `<div class="tab-top"><div class="chips" role="group" aria-label="Show">${FILTERS.map(([id, label]) => `<button class="chip" type="button" data-filter="${id}" aria-pressed="${id === filter}">${label}<span>${days.filter(test[id]).length}</span></button>`).join("")}</div>
+      $("tab-checkins").innerHTML = `<div class="tab-top"><div class="chips" role="group" aria-label="Show">${onlyWeek ? `<button class="chip only-week" type="button" data-every-week aria-label="Week ${onlyWeek} only. Show every week">Week ${onlyWeek}${icon("close")}</button>` : ""}${FILTERS.map(([id, label]) => `<button class="chip" type="button" data-filter="${id}" aria-pressed="${id === filter}">${label}<span>${days.filter(test[id]).length}</span></button>`).join("")}</div>
           <div class="ci-tools"><div class="segments small" role="group" aria-label="View">${[["list", "List"], ["calendar", "Calendar"]].map(([id, label]) => `<button type="button" data-view="${id}" aria-pressed="${id === view}">${label}</button>`).join("")}</div>${pickHtml()}</div></div>
         ${view === "calendar" && days.length ? calendarHtml(days, matches, from, to) : found.length ? `<ul class="ci-weeks">${found.map(weekGroup).join("")}</ul>` : `<p class="hint">${none}</p>`}`;
     };
@@ -1353,6 +1521,11 @@
       const hit = (selector) => e.target.closest(selector);
       const redraw = (focus) => { drawCheckIns(); $("tab-checkins").querySelector(focus)?.focus({ preventScroll: true }); };
       const toggle = (date) => { openDate = openDate === date ? null : date; };
+      if (hit("[data-every-week]")) {
+        onlyWeek = null;
+        openWeeks = null;
+        return redraw('[data-filter="all"]');
+      }
       if (hit("[data-filter]")) {
         filter = hit("[data-filter]").dataset.filter;
         openWeeks = null;
@@ -1404,10 +1577,11 @@
 
     /* ----- Tabs ----- */
 
-    const drawProgram = () => planner ??= initPrograms({ fixed: client, changed: drawHead });
+    const drawProgram = () => { if (!planner) { planner = true; initPrograms({ fixed: client, changed: drawHead }); } };
     const DRAW = { overview: drawOverview, program: drawProgram, checkins: drawCheckIns, messages: drawMessages };
     const show = (next) => {
       tab = next;
+      if (tab !== "checkins") onlyWeek = null;
       ["overview", "checkins"].forEach((id) => { if (id !== tab) $(`tab-${id}`).innerHTML = ""; }); // both hold the program menu
       TABS.forEach(([id]) => { $(`tab-${id}`).hidden = id !== tab; });
       DRAW[tab](); // before the header, so opening Messages also clears its unread mark
@@ -1420,14 +1594,6 @@
     $("main").addEventListener("click", (e) => {
       const see = e.target.closest("[data-see]");
       if (see) return pick(see.dataset.see);
-      // Both work from any tab. A new program ends up on the Program tab, open on the page.
-      if (e.target.closest("#newProgram")) {
-        return drawProgram().newProgram(null, () => {
-          if (tab !== "program") show("program");
-          queueMicrotask(() => $("programList").querySelector('[aria-pressed="true"]').focus({ preventScroll: true })); // once the form has closed
-        });
-      }
-      if (e.target.closest("#saveTemplate")) return drawProgram().saveTemplate(tab === "program" ? null : getProgram(client));
       const button = e.target.closest("[data-go]");
       if (!button) return;
       const next = button.dataset.go;
@@ -1441,7 +1607,15 @@
       const next = TABS[(to + TABS.length) % TABS.length][0];
       go(next, () => $(`for-${next}`).focus());
     });
-    wireMenu($("profileHead"), () => client, { archived: drawHead, deleted: () => { location.href = "index.html"; } });
+    const renamed = () => {
+      drawHead();
+      const [thread, box] = [$("tab-messages").querySelector(".thread"), $("messageText")];
+      if (!box) return;
+      thread.ariaLabel = `Messages with ${client.name}`;
+      box.ariaLabel = box.placeholder = `Message ${firstName(client)}`; // what's typed stays
+      drawThread();
+    };
+    wireMenu($("profileHead"), () => client, { edited: renamed, archived: drawHead, deleted: () => { location.href = "index.html"; } });
     window.addEventListener("resize", () => { if (tab === "overview" && $("weightChart")) drawWeight(showing()); });
 
     show(TABS.some(([id]) => id === asked.get("tab")) ? asked.get("tab") : "overview");
@@ -2202,7 +2376,8 @@
   const MAX_WEEKS = 52;
   const plannerHtml = (fixed) => `<div class="plan-main">
           ${fixed ? `<h2 class="visually-hidden">Program</h2>
-          <div class="program-list" id="programList"></div>
+          <div class="program-top"><div class="program-list" id="programList"></div>
+            <div class="actions"><button class="btn" id="newProgram" type="button">New program</button><button class="btn quiet" id="saveTemplate" type="button">Save as template</button></div></div>
           <button class="btn quiet phone-only" id="drawerToggle" type="button" aria-expanded="false" aria-controls="drawer">Library</button>` : `<div class="page-head">
             <h1>Programming</h1>
             <div class="actions">
@@ -2255,7 +2430,7 @@
     let closed = new Set();
     let showEarlier = false; // finished weeks before the last two
     let openDay = null;    // index of the day in the editor
-    let editPast = false;  // a past day opens as a review; this switches it to editing
+    let mode = null;       // "results" or "plan" once the coach picks one; until then the day's date decides
     let draftDay = null;   // the day the editor was last drawn from
     let baseline = "";     // what the editor held when it matched the saved day
     let dirty = false;     // the editor holds changes that aren't saved
@@ -2378,7 +2553,7 @@
       const library = getLibrary();
       const t = clone(find(library[kind], id));
       if (!t) return false;
-      if (!isForm()) { editPast = true; render(); } // a past day was showing results
+      if (!isForm()) { mode = "plan"; render(); } // it was showing results
       const box = $("dayEditor");
       const idsOf = (rows) => rows.map((el) => ({ id: el.dataset.id }));
       const show = (added) => {
@@ -2675,7 +2850,7 @@
     const resetView = () => {
       const p = program();
       openDay = null;
-      editPast = false;
+      mode = null;
       showEarlier = false;
       const weeks = Array.from({ length: weeksIn(p) }, (_, w) => w);
       const first = weeks.find((w) => isCurrent(p, w)) ?? (!p.start || p.start > today() ? 0 : null);
@@ -2684,20 +2859,23 @@
 
     /* ----- Day editor ----- */
 
+    // Days up to today open on their results, later ones on the plan. A program being built only has a plan,
+    // and a past program only has results.
+    const shownMode = (p, i) => (!fixed || dateIn(p, i) > today() ? "plan" : locked() ? "results" : mode ?? "results");
     const editorHtml = (p, i, day = p.days[i]) => {
       const date = dateIn(p, i);
-      const past = isPast(p, i);
-      const review = locked() || (past && !editPast && day);
-      const button = (act, label) => `<button class="link" type="button" data-do="${act}">${esc(label)}</button>`;
+      const showing = shownMode(p, i);
+      const off = !fixed ? {} : { results: date > today() && "No results yet", plan: locked() && "This program has ended" };
+      const option = (id, label) => `<span class="option"><button type="button" data-do="${id}" aria-pressed="${id === showing}"${off[id] ? ` aria-disabled="true" aria-describedby="why-${id}"` : ""}>${label}</button>${off[id] ? `<span class="tip" role="tooltip" id="why-${id}">${off[id]}</span>` : ""}</span>`;
+      const button = (act, label, usable = true) => `<button class="link" type="button" data-do="${act}"${usable ? "" : " disabled"}>${esc(label)}</button>`;
       return `<section class="editor" id="dayEditor" data-i="${i}" data-rest="${!!day?.rest}" tabindex="-1" aria-label="${dayName(p, i, SHORT_DAY)}">
-        <header><h3>${dayName(p, i, LONG_DAY)}</h3>
+        <header><div class="editor-title"><h3>${dayName(p, i, LONG_DAY)}</h3>${fixed ? `<div class="segments small" role="group" aria-label="Show">${option("results", "Results")}${option("plan", "Edit plan")}</div>` : ""}</div>
           <div class="editor-actions">
-            ${locked() ? "" : `${review ? button("edit", "Edit prescribed") : past && day ? button("review", "Show results") : ""}
-            ${day ? button("copy", "Copy day") : ""}${clipboard ? button("paste", `Paste ${clipboard.name}`) : ""}
-            ${day?.rest ? button("unrest", "Remove rest day") : button("rest", "Mark as rest day")}${day ? button("clear", "Clear day") : ""}`}
+            ${locked() ? "" : `${button("copy", "Copy day", !!day)}${clipboard ? button("paste", `Paste ${clipboard.name}`) : ""}
+            ${day?.rest ? button("unrest", "Remove rest day") : button("rest", "Mark as rest day")}${button("clear", "Clear day", !!day)}`}
             <button class="icon-btn" type="button" data-do="close" aria-label="Close day editor">${icon("close")}</button>
           </div></header>
-        ${review ? reviewHtml(p, day, date) : `${formHtml(day)}
+        ${showing === "results" ? reviewHtml(p, day, date) : `${fixed && isPast(p, i) ? `<p class="hint past-note">Changing a past day doesn't change what ${esc(firstName(client))} logged.</p>` : ""}${formHtml(day)}
           <footer class="editor-foot"><span class="draft-state" role="status"></span><button class="btn quiet" type="button" data-do="cancel">Cancel</button><button class="btn" type="button" data-do="save" disabled>Save changes</button></footer>`}
       </section>`;
     };
@@ -2720,12 +2898,13 @@
 
     const reviewHtml = (p, day, date) => {
       const score = scoreDay(client, date, p);
-      if (!day) return '<p class="hint">Nothing was planned.</p>';
+      const now = date === today();
+      if (!day) return `<p class="hint">Nothing ${now ? "is planned for today" : "was planned"}.</p>`;
       if (!score) return '<p class="hint">No results for this day. It was planned after the date had passed.</p>';
       const mood = moodOn(client, date, score);
       const note = noteOn(client, date, score);
-      return `<div class="feedback"><strong class="overall">${score.overall ?? 0}%</strong><span class="mood-cell">${face(mood)}${mood.label}</span><p>${note ? `"${esc(note)}"` : '<span class="hint">No note from the client.</span>'}</p></div>
-        ${resultsHtml(client, day, date, score, locked() ? undefined : (pillar) => copyIcon({ training: "sessions", nutrition: "meals", tasks: "tasks" }[pillar]))}`;
+      return `<div class="feedback"><strong class="overall">${score.overall ?? 0}%${now ? "<small>so far</small>" : ""}</strong><span class="mood-cell">${face(mood)}${mood.label}</span><p>${note ? `"${esc(note)}"` : `<span class="hint">${now ? "No note yet." : "No note from the client."}</span>`}</p></div>
+        ${resultsHtml(client, day, date, Math.floor(daysBetween(p.start, date) / 7) + 1, score, locked() ? undefined : (pillar) => copyIcon({ training: "sessions", nutrition: "meals", tasks: "tasks" }[pillar]))}`;
     };
 
     /* The form is the draft. Nothing reaches the program until Save. */
@@ -2802,8 +2981,8 @@
     // Redraws the form around a changed draft, such as a pasted day, without saving it.
     const drawDraft = (day) => {
       if (!isForm()) {
-        // A past day was showing results. Switch to its form first, so there is something to compare with.
-        editPast = true;
+        // It was showing results. Switch to the form first, so there is something to compare with.
+        mode = "plan";
         render();
       }
       draftDay = isBlank(day) ? null : day;
@@ -2819,7 +2998,7 @@
       const draft = readDraft();
       if (!draft || !commit((p) => { p.days[openDay] = draft.day; })) return;
       dirty = false;
-      if (isPast(program(), openDay)) editPast = true;
+      mode = "plan";
       render();
       const state = $("dayEditor").querySelector(".draft-state");
       state.innerHTML = `${icon("check")}Saved`;
@@ -2872,7 +3051,7 @@
 
     const showDay = (i) => {
       openDay = i;
-      editPast = false;
+      mode = null;
       render();
       if (i === null) return;
       focusDay(i);
@@ -2900,7 +3079,8 @@
         render();
         return $("dayEditor").focus({ preventScroll: true });
       }
-      guard(() => { editPast = act === "edit"; render(); focusDay(i); });
+      if (act === shownMode(program(), i) || $("dayEditor").querySelector(`[data-do="${act}"]`).ariaDisabled) return;
+      guard(() => { mode = act; render(); $("dayEditor").querySelector(`[data-do="${act}"]`).focus({ preventScroll: true }); });
     };
 
     /* ----- Copying one section to other days ----- */
@@ -2991,7 +3171,6 @@
       e.target.parentElement.querySelector("[data-skips]").textContent = skip ? `Weeks run Monday to Sunday, so week 1 starts on ${weekday(skip, "long")} and skips ${skip === 1 ? "Monday" : `Monday to ${weekday(skip - 1, "long")}`}.` : "";
     });
 
-    let actions = {}; // what the buttons in the profile header need
     if (fixed) wireClientProgram();
     else wireBuild();
 
@@ -3050,8 +3229,8 @@
         view(show());
         toast(message, undo);
       };
-      // from: a program to copy, or nothing to pick one in the form. created: runs once it is made.
-      const newProgram = (from, created) => guard(() => {
+      // from: a program to copy, or nothing to pick one in the form.
+      const newProgram = (from) => guard(() => {
         const starters = [...(from ? [{ ...from, id: "copy" }] : []), ...getStarters()];
         const last = getPrograms(client).at(-1);
         openSheet({
@@ -3078,7 +3257,7 @@
             let id;
             return askToFit(client, name, weeks, $("npStart"), () => {
               const problem = changeList(() => (id = addProgram(client, plan, start)), () => id, `${name} created for ${firstName(client)}`);
-              if (!problem) created?.();
+              if (!problem) queueMicrotask(() => $("programList").querySelector('[aria-pressed="true"]').focus({ preventScroll: true })); // once the form has closed
               return problem;
             });
           }
@@ -3115,20 +3294,20 @@
         guard(toggle);
       });
 
-      // shown: the program to save, or nothing for the one on the page.
-      const saveTemplate = (shown) => guard(() => openSheet({
+      $("newProgram").addEventListener("click", () => newProgram());
+      // Saves the program on the page.
+      $("saveTemplate").addEventListener("click", () => guard(() => openSheet({
         title: "Save as template", submit: "Save template", small: true,
-        body: `<p class="hint">Saves a copy without the client or dates, to assign to others or pick in an invite.</p>${nameField("stName", (shown ?? program()).name)}`,
+        body: `<p class="hint">Saves a copy without the client or dates, to assign to others or pick in an invite.</p>${nameField("stName", program().name)}`,
         onSubmit: () => {
           const name = $("stName").value.trim();
           if (!name) return invalid($("stName"), "Name the template.");
           if (templateNameTaken(name)) return invalid($("stName"), "Another template already has that name.");
-          const { weeks, days } = shown ?? program();
+          const { weeks, days } = program();
           if (!putTemplate({ id: newId(), name, weeks, days })) return FULL;
           toast(`${name} saved. Load it under Programming.`);
         }
-      }));
-      actions = { newProgram, saveTemplate };
+      })));
     }
 
     function wireBuild() {
@@ -3534,7 +3713,6 @@
     else start(find(getStarters(), new URLSearchParams(location.search).get("template")));
     renderLibrary();
     keepFresh(() => { render(); renderLibrary(); });
-    return actions;
   }
 
   /* ================= Invite ================= */
