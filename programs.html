@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#161513">
+  <title>Programs | RIUP Coach</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Permanent+Marker&display=swap">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-page="programs">
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="index.html" aria-label="RIUP, go to clients">RIUP</a>
+      <nav aria-label="Main">
+        <ul class="nav">
+          <li><a href="index.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-4 2.500-6 6-6s6 2 6 6M16 5.500a3 3 0 0 1 0 5M18 14.500c2 .8 3 2.700 3 5.500"/></svg><span>Clients</span></a></li>
+          <li><a href="programs.html" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span>Programs</span></a></li>
+          <li><a href="messages.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4a2 2 0 0 1-2-2z"/></svg><span>Messages</span></a></li>
+          <li><a href="invite.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h7M3 7l8.500 6L20 7M18 15v6M15 18h6"/></svg><span>Invite</span></a></li>
+        </ul>
+      </nav>
+      <details class="coach coach-side">
+        <summary><span class="avatar" aria-hidden="true">CS</span><span class="coach-name">Coach Sam</span></summary>
+        <div class="coach-menu"><button type="button" data-reset>Reset sample data</button></div>
+      </details>
+    </aside>
+
+    <header class="topbar">
+      <a class="brand" href="index.html" aria-label="RIUP, go to clients">RIUP</a>
+      <div class="search">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></svg>
+        <input id="clientSearch" type="search" placeholder="Search clients" aria-label="Search clients" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list">
+        <ul id="searchResults" role="listbox" aria-label="Matching clients" hidden></ul>
+      </div>
+      <p class="date" id="todayDate"></p>
+      <details class="coach coach-top">
+        <summary><span class="avatar" aria-hidden="true">CS</span><span class="coach-name">Coach Sam</span></summary>
+        <div class="coach-menu"><button type="button" data-reset>Reset sample data</button></div>
+      </details>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <div class="planner">
+        <div class="plan-main">
+          <div class="page-head">
+            <div class="title-row">
+              <h1>Programs</h1>
+              <div class="segments small" id="planMode" role="group" aria-label="What to plan">
+                <button type="button" data-mode="clients" aria-pressed="true">Client programs</button>
+                <button type="button" data-mode="templates" aria-pressed="false">Templates</button>
+              </div>
+            </div>
+            <div class="actions">
+              <button class="btn quiet phone-only" id="drawerToggle" type="button" aria-expanded="false" aria-controls="drawer">Library</button>
+              <button class="btn quiet" id="undo" type="button" disabled>Undo</button>
+              <button class="btn quiet" id="saveTemplate" type="button">Save as template</button>
+              <button class="btn" id="newProgram" type="button">New program</button>
+              <button class="btn" id="assign" type="button" hidden>Assign to client</button>
+            </div>
+          </div>
+          <section class="plan-card" id="planCard" aria-labelledby="planTitle">
+            <div class="plan-who">
+              <span class="avatar" id="planAvatar" aria-hidden="true"></span>
+              <div>
+                <div class="plan-title"><h2 id="planTitle"></h2><span class="info-tag" id="planTag"></span></div>
+                <div id="planAbout"></div>
+                <div class="plan-acts">
+                  <label class="outline switch" id="planSwitchBox"><span aria-hidden="true">Switch</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><select id="planSwitch" aria-label="Switch client or template"></select></label>
+                  <button class="outline" id="editDetails" type="button">Edit details</button>
+                  <button class="link" id="deleteTemplate" type="button" hidden>Delete template</button>
+                </div>
+              </div>
+            </div>
+            <div class="plan-numbers" id="planNumbers">
+              <p id="summary"></p>
+              <div class="averages" id="averages" role="group" aria-label="Program averages so far"></div>
+            </div>
+          </section>
+          <div class="weeks" id="weeks"></div>
+        </div>
+        <aside class="drawer" id="drawer" aria-labelledby="drawerTitle">
+          <div class="drawer-head"><h2 id="drawerTitle">Library</h2><button class="icon-btn phone-only" id="drawerClose" type="button" aria-label="Close library"></button></div>
+          <div class="segments small" id="sideTabs" role="group" aria-label="Template type"></div>
+          <p class="hint">Drag onto a day, or select one and then pick days.</p>
+          <button class="btn quiet" id="newTemplate" type="button"></button>
+          <div class="tpl-list" id="sideList"></div>
+        </aside>
+      </div>
+
+      <div class="brush" id="brush" role="status" hidden></div>
+    </main>
+  </div>
+  <script src="js/main.js"></script>
+</body>
+</html>

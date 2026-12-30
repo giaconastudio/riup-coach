@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#161513">
+  <title>Invite | RIUP Coach</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Permanent+Marker&display=swap">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-page="invite">
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="index.html" aria-label="RIUP, go to clients">RIUP</a>
+      <nav aria-label="Main">
+        <ul class="nav">
+          <li><a href="index.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-4 2.500-6 6-6s6 2 6 6M16 5.500a3 3 0 0 1 0 5M18 14.500c2 .8 3 2.700 3 5.500"/></svg><span>Clients</span></a></li>
+          <li><a href="programs.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span>Programs</span></a></li>
+          <li><a href="messages.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4a2 2 0 0 1-2-2z"/></svg><span>Messages</span></a></li>
+          <li><a href="invite.html" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h7M3 7l8.500 6L20 7M18 15v6M15 18h6"/></svg><span>Invite</span></a></li>
+        </ul>
+      </nav>
+      <details class="coach coach-side">
+        <summary><span class="avatar" aria-hidden="true">CS</span><span class="coach-name">Coach Sam</span></summary>
+        <div class="coach-menu"><button type="button" data-reset>Reset sample data</button></div>
+      </details>
+    </aside>
+
+    <header class="topbar">
+      <a class="brand" href="index.html" aria-label="RIUP, go to clients">RIUP</a>
+      <div class="search">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></svg>
+        <input id="clientSearch" type="search" placeholder="Search clients" aria-label="Search clients" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list">
+        <ul id="searchResults" role="listbox" aria-label="Matching clients" hidden></ul>
+      </div>
+      <p class="date" id="todayDate"></p>
+      <details class="coach coach-top">
+        <summary><span class="avatar" aria-hidden="true">CS</span><span class="coach-name">Coach Sam</span></summary>
+        <div class="coach-menu"><button type="button" data-reset>Reset sample data</button></div>
+      </details>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <h1>Invite clients</h1>
+      <div class="invite">
+        <form class="invite-form" id="inviteForm" novalidate>
+          <div class="field">
+            <label for="inviteName">Name</label>
+            <input id="inviteName" type="text" maxlength="60" autocomplete="off" aria-describedby="nameError">
+            <p class="error" id="nameError" role="alert"></p>
+          </div>
+          <div class="field">
+            <label for="inviteEmail">Email</label>
+            <input id="inviteEmail" type="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="emailError">
+            <p class="error" id="emailError" role="alert"></p>
+          </div>
+          <div class="field">
+            <label for="inviteProgram">Starting program</label>
+            <select id="inviteProgram"></select>
+          </div>
+          <button class="btn wide" type="submit">Add invite</button>
+          <p class="hint">Email isn't connected yet, so nothing is delivered.</p>
+        </form>
+        <section aria-labelledby="pendingTitle">
+          <h2 id="pendingTitle">Pending invites <span class="count" id="inviteCount"></span></h2>
+          <ul class="invites" id="inviteList"></ul>
+        </section>
+      </div>
+      <section class="history" aria-labelledby="historyTitle">
+        <div class="section-head">
+          <h2 id="historyTitle">Invite history</h2>
+          <div class="segments" id="historyFilters" role="group" aria-label="Filter invites by status"></div>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Program</th><th scope="col">Date sent</th><th scope="col">Status</th></tr></thead>
+          <tbody id="historyRows"></tbody>
+        </table></div>
+      </section>
+    </main>
+  </div>
+  <script src="js/main.js"></script>
+</body>
+</html>
