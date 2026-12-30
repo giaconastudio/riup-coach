@@ -185,6 +185,9 @@ select:not([multiple]) { appearance: none; padding-right: 38px; background: var(
 .roster-tools .search { flex: 1 1 200px; max-width: 260px; }
 .roster-tools .segments { flex: none; }
 /* Four equal cards. Three of them are shortcuts. */
+/* Same columns as the stat cards, so the button sits over the last one. */
+.dash-head { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; align-items: end; }
+.dash-head > div { grid-column: 1 / 4; }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 28px 0 48px; padding: 0; list-style: none; }
 .stats li { display: grid; }
 .stats li > * { display: flex; flex-direction: column; justify-content: center; gap: 6px; min-height: 124px; padding: 18px 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); text-align: left; text-decoration: none; }
@@ -292,7 +295,7 @@ dialog::backdrop { background: var(--backdrop); }
 .plan-main .page-head .btn { padding-inline: 14px; }
 .plan-card { display: flex; justify-content: space-between; gap: 18px 32px; margin: 16px 0 20px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .plan-card h2 { font-size: 28px; }
-.plan-card .outline { min-height: 36px; margin-top: 12px; }
+.plan-card .outline { min-height: 36px; }
 .build-bar { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 22px; }
 .build-info { display: flex; align-items: center; gap: 0 14px; min-height: 44px; margin: 8px 0 10px; }
 .build-info p:first-child { font-weight: 600; }
@@ -628,8 +631,27 @@ dialog::backdrop { background: var(--backdrop); }
 
 /* The same calendar on a client's page */
 .planner.embedded { gap: 24px; }
+.planner.locked { grid-template-columns: minmax(0, 1fr); }
+.locked .drawer, .locked #drawerToggle { display: none !important; }
+.program-list { display: grid; gap: 8px; margin-bottom: 18px; }
+.program-list > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.program-list [data-program] { min-height: 40px; padding: 6px 15px; border: 1px solid var(--line-strong); border-radius: 20px; background: none; color: var(--muted); text-align: left; }
+.program-list [data-program] b { color: var(--text); }
+.program-list [data-program]:hover { border-color: var(--text); }
+.program-list [aria-pressed="true"], .program-list [aria-pressed="true"]:hover { border-color: var(--yellow); background: var(--yellow-tint); }
+.program-list [aria-pressed="true"] b { color: var(--yellow); }
+.program-list [data-past] { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
+.program-list [data-past] .icon { width: 15px; height: 15px; transform: rotate(-90deg); }
+.program-list [data-past][aria-expanded="true"] .icon { transform: none; }
+.plan-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.day.after { flex-direction: column; gap: 4px; padding: 8px 9px; border-style: dashed; background: none; opacity: .6; }
+.day.after .hint { font-size: 13px; }
+.next-program { color: var(--muted); }
+.not-started { padding: 26px 24px 28px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.not-started .link { margin-top: 14px; }
 .embedded .plan-main { padding: 0; }
-.embedded .page-head { justify-content: flex-end; }
+.embedded #drawerToggle { margin-bottom: 14px; }
+.plan-tools .outline:disabled { opacity: .45; cursor: default; }
 .embedded .drawer { top: 12px; height: calc(100vh - 24px); border: 1px solid var(--line); border-radius: 12px; }
 
 /* Library drawer */
@@ -734,7 +756,7 @@ span.chip:hover { border-color: var(--line-strong); }
 .tab-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; margin-bottom: 24px; }
 .tab-top .facts { margin: 0; }
 .range-pick { flex: none; margin-left: auto; }
-.range-pick select { width: 156px; height: 40px; font-size: 16px; font-weight: 600; }
+.range-pick select { width: 290px; max-width: 100%; text-overflow: ellipsis; height: 40px; font-size: 16px; font-weight: 600; }
 #weightNow strong { font-size: 18px; }
 .since { display: flex; align-items: center; gap: 24px 40px; margin-top: 14px; }
 .since .big { font-size: 52px; font-weight: 700; line-height: 1.05; }
@@ -754,8 +776,16 @@ span.chip:hover { border-color: var(--line-strong); }
 .week-chart { position: relative; margin-top: 10px; }
 .week-chart ol { display: flex; margin: 0; padding: 3px 0 12px; list-style: none; overflow-x: auto; } /* a long program scrolls sideways */
 .week-chart li { flex: 1 0 34px; min-width: 0; text-align: center; border-radius: 6px; }
-.week-chart.by-day li { flex-basis: 32px; }
-.week-chart.by-day small { display: inline-block; line-height: 1.25; }
+.week-chart.programs li { flex-basis: 96px; }
+.week-chart.programs i { max-width: 30px; }
+.week-chart.programs small { display: inline-block; line-height: 1.25; }
+/* Mood: a line per mood, 34px apart, and a dot per week. */
+.mood-chart { display: flex; }
+.mood-lines { flex: none; width: 68px; padding-top: 3px; color: var(--muted); font-size: 13px; font-weight: 500; }
+.mood-lines span { display: flex; align-items: center; height: 34px; }
+.mood-chart ol { flex: 1; min-width: 0; }
+.mood-chart ol li > span { position: relative; display: block; height: 170px; margin-bottom: 4px; background: repeating-linear-gradient(transparent 0 16px, var(--line) 16px 17px, transparent 17px 34px); }
+.mood-chart ol li i { position: absolute; left: 50%; bottom: calc(var(--level) * 34px + 10px); width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--info); box-shadow: 0 0 0 3px var(--surface); }
 .week-chart.dated li { flex-basis: 50px; }
 .week-chart.dated small { font-size: 13px; white-space: nowrap; }
 .week-chart b { display: block; height: 22px; font-size: 14px; font-weight: 600; }
@@ -765,7 +795,7 @@ span.chip:hover { border-color: var(--line-strong); }
 .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--p); }
 @container (max-width: 420px) {
   .since { flex-direction: column; align-items: stretch; }
-  .week-chart:not(.by-day, .dated) li { flex-basis: 23px; }
+  .week-chart:not(.programs, .dated) li { flex-basis: 23px; }
   .week-chart b { font-size: 11px; }
   .week-chart li > span { gap: 1px; }
   .week-chart i { width: 22%; }
@@ -924,7 +954,7 @@ button.cal-day:hover { border-color: var(--text); }
 @media (max-width: 960px) {
   .overview { gap: 14px; }
   .overview > section { padding: 14px 14px 16px; }
-  .stats { gap: 12px; }
+  .stats, .dash-head { gap: 12px; }
   .stats li > * { min-height: 112px; padding: 14px 16px; }
   .stats strong { font-size: 36px; }
   .profile-head { flex-wrap: wrap; }
@@ -966,6 +996,9 @@ button.cal-day:hover { border-color: var(--text); }
   .coach-top .coach-menu { inset: calc(100% + 6px) 0 auto auto; }
   main { padding-top: 24px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 22px 0 36px; }
+  .dash-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .dash-head > div { display: contents; }
+  .dash-head h1 { grid-column: 1 / -1; }
   .client-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; padding: 16px; }
   .client-row .who { grid-column: 1 / -1; padding-right: 96px; }
   .client-row .view { grid-column: 2; min-height: 44px; }
@@ -994,6 +1027,8 @@ button.cal-day:hover { border-color: var(--text); }
   .facts > div { display: flex; align-items: center; justify-content: space-between; padding: 0; border: 0; }
   .profile-head > .avatar { width: 48px; height: 48px; }
   .profile-head h1 { font-size: 26px; }
+  .profile-head .actions { flex-wrap: nowrap; gap: 6px; } /* the "..." menu stays beside the buttons */
+  .profile-head .actions > .btn { padding-inline: clamp(6px, 3.6vw, 16px); font-size: clamp(14px, 4.2vw, 16px); white-space: nowrap; }
   .tabs { justify-content: space-between; gap: 8px; }
   .ci-week-head { grid-template-columns: 18px minmax(0, 1fr) 26px 68px; gap: 6px 10px; padding-inline: 12px; }
   .ci-week-head .ci-title { grid-column: 2 / 4; }

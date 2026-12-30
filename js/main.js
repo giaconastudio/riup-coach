@@ -261,13 +261,16 @@
     starter("p-back", "Back on Track", 4, [["rest", "m-lean", "t-start"], ["w-full-a", "m-lean", "t-start"], ["rest", "m-lean", "t-start"], ["w-full-b", "m-lean", "t-start"], ["rest", "m-lean", "t-start"], ["w-full-a", "m-lean", "t-start"], ["rest", "m-lean", "t-start"]])
   ];
 
+  // Maya's earlier program, so there is some history to look at. Not a template.
+  const FOUNDATIONS = starter("p-foundations", "Foundations", 4, [lift("w-full-a"), REST, lift("w-full-b"), REST, lift("w-full-a"), REST, REST]);
+
   /* ================= Sample clients ================= */
 
   // past: completion % for the previous six days. share: how much of today is done before anyone checks anything.
   // photo: optional, the address of a profile picture; leave it empty to show just the name.
   // seen: hours since they last checked something off. weak: the pillar this client misses most. weights: one per week, latest last. chat: [from, hours ago, text].
   const CLIENTS = [
-    { id: "maya-torres", name: "Maya Torres", photo: "", seen: 1, their: "her", email: "maya@example.com", program: "p-strength", week: 3, mood: "fired-up", past: [92, 100, 85, 90, 100, 88], share: 0.8, weak: "tasks",
+    { id: "maya-torres", name: "Maya Torres", photo: "", seen: 1, their: "her", email: "maya@example.com", program: "p-strength", week: 3, before: FOUNDATIONS, mood: "fired-up", past: [92, 100, 85, 90, 100, 88], share: 0.8, weak: "tasks",
       weights: [148.2, 147.9, 148.4, 148.8, 149.1, 149, 149.6, 150.1],
       chat: [["coach", 78, "New block starts Monday. Heavier squats, fewer reps."], ["client", 76, "Yes! I've been waiting for this."], ["client", 30, "155 moved so well today."], ["coach", 28, "Saw it. We go to 160 next week."]] },
     { id: "devon-brooks", name: "Devon Brooks", photo: "", seen: 5, email: "devon@example.com", program: "p-back", week: 2, mood: "low", past: [60, 45, 30, 50, 20, 35], share: 0.25, weak: "training",
@@ -390,19 +393,47 @@
   const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
   const templateNameTaken = (name) => getStarters().some((t) => sameName(t.name, name));
 
-  // Until a coach edits it, a sample client's program is placed relative to today so the demo never goes stale.
-  const getProgram = (client) => {
+  // Weeks run Monday to Sunday. A program that begins mid-week keeps its real first day in "first".
+  const dayOne = (p) => p.first ?? p.start;
+  const fullEnd = (p) => addDays(p.start, p.weeks * 7 - 1);
+  // A program that made way for another one keeps all its days, and the last one that counts in "end".
+  const endOf = (p) => (p.end && p.end < fullEnd(p) ? p.end : fullEnd(p));
+  const weeksIn = (p) => (p.start ? Math.floor(daysBetween(p.start, endOf(p)) / 7) + 1 : p.weeks);
+  const statusOf = (p) => (dayOne(p) > today() ? "Upcoming" : endOf(p) < today() ? "Past" : "Current");
+
+  // Every program a client has had or will have, by start date. They never overlap.
+  const getPrograms = (client) => {
     const saved = load(KEYS.programs, {})[client.id];
-    if (saved) return updateDays(saved);
+    if (Array.isArray(saved)) return saved.map(updateDays);
+    // Until a coach edits it, a sample client's program is placed relative to today so the demo never goes stale.
     const { name, weeks, days } = find(SEED_STARTERS, client.program);
-    return { name, weeks, start: addDays(monday(), -7 * (client.week - 1)), days: clone(days) };
+    const start = addDays(monday(), -7 * (client.week - 1));
+    const sample = client.before && { id: "before", name: client.before.name, weeks: client.before.weeks, start: addDays(start, -56), days: clone(client.before.days) };
+    if (!saved) return [sample, { id: "now", name, weeks, start, days: clone(days) }].filter(Boolean);
+    // Before there was a list, a client had one program, with the ones it replaced kept apart.
+    const old = (load(KEYS.past, {})[client.id] ?? []).map(({ until, ...p }, i) => ({ ...p, id: `old-${i}`, end: addDays(until, -1) }));
+    const now = { ...saved, id: "now" };
+    if (old.length && now.since > dayOne(now)) now.first = now.since;
+    if (!old.length && sample && endOf(sample) < dayOne(now)) old.push(sample);
+    return [...old, now].map(updateDays);
   };
+  const savePrograms = (client, list) => saveIn(KEYS.programs, client.id, [...list].sort((a, b) => (dayOne(a) < dayOne(b) ? -1 : 1)));
+  const programOn = (client, date) => getPrograms(client).find((p) => dayOne(p) <= date && endOf(p) >= date);
+  // The one that is running. Between programs that is the last one that ran.
+  const getProgram = (client) => {
+    const list = getPrograms(client);
+    return list.find((p) => statusOf(p) === "Current") ?? list.findLast((p) => statusOf(p) === "Past") ?? list[0];
+  };
+  const comingUp = (client) => getPrograms(client).find((p) => statusOf(p) === "Upcoming");
+  // The one a coach is working on: the running one, or else the next.
+  const programToEdit = (client) => { const p = getProgram(client); return statusOf(p) === "Past" ? comingUp(client) ?? p : p; };
 
   // Marks check-offs that came from sample data rather than from someone clicking.
   const SAMPLE = "sample";
   const saveProgram = (client, next) => {
     // Record what was already done on any day this edit touches, so changing a plan can't change the past.
-    const before = getProgram(client);
+    const list = getPrograms(client);
+    const before = find(list, next.id);
     const log = load(KEYS.log, {});
     const pin = (date) => { log[dayKey(client.id, date)] ??= [...getChecks(client, date), SAMPLE]; };
     pin(today());
@@ -410,7 +441,7 @@
       const past = Math.min(daysBetween(before.start, today()), before.days.length);
       for (let i = 0; i < past; i++) if (JSON.stringify(before.days[i]) !== JSON.stringify(next.days[i])) pin(addDays(before.start, i));
     }
-    return save(KEYS.log, log) && saveIn(KEYS.programs, client.id, next);
+    return save(KEYS.log, log) && savePrograms(client, list.map((p) => (p.id === next.id ? next : p)));
   };
 
   const setArchived = (client, away) => save(KEYS.archived, [...load(KEYS.archived, []).filter((id) => id !== client.id), ...(away ? [client.id] : [])]);
@@ -483,9 +514,8 @@
   const isBlank = (day) => !day || !(day.rest || day.sessions.length || day.meals || day.tasks);
 
   const dayOn = (client, date) => {
-    const program = getProgram(client);
-    const i = daysBetween(program.start, date);
-    return i >= 0 && i < program.days.length ? program.days[i] : null;
+    const program = programOn(client, date);
+    return program?.days[daysBetween(program.start, date)] ?? null;
   };
 
   // The ids a client can check off, grouped by pillar.
@@ -518,8 +548,8 @@
   const percentOf = (ids, checks) => ids.length ? Math.round((ids.filter((id) => checks.includes(id)).length / ids.length) * 100) : null;
 
   // Percent done per pillar plus overall, or null when there is nothing to score.
-  const scoreDay = (client, date, program = getProgram(client)) => {
-    const day = program.days[daysBetween(program.start, date)];
+  const scoreDay = (client, date, program = programOn(client, date)) => {
+    const day = program && date <= endOf(program) ? program.days[daysBetween(program.start, date)] : null;
     if (isBlank(day) || (program.since && date < program.since)) return null; // the program didn't exist yet on that date
     const checks = getChecks(client, date, day);
     const ids = idsBy(day);
@@ -528,14 +558,13 @@
 
   // Seven values, oldest first, ending today. A null is a day with nothing planned.
   const lastWeek = (client) => {
-    const program = getProgram(client);
     const frozen = load(KEYS.frozen, {});
     return Array.from({ length: 7 }, (_, i) => {
       const date = addDays(today(), i - 6);
-      return scoreDay(client, date, program)?.overall ?? frozen[dayKey(client.id, date)] ?? (i < 6 && !load(KEYS.programs, {})[client.id] ? client.past[i] : null);
+      return scoreDay(client, date)?.overall ?? frozen[dayKey(client.id, date)] ?? (i < 6 && !load(KEYS.programs, {})[client.id] ? client.past[i] : null);
     });
   };
-  // Keeps the recent trend when a program is replaced or moved.
+  // Keeps the recent trend when a program is moved.
   const freezeWeek = (client) => {
     const frozen = load(KEYS.frozen, {});
     lastWeek(client).slice(0, 6).forEach((v, i) => { if (v !== null) frozen[dayKey(client.id, addDays(today(), i - 6))] = v; });
@@ -549,30 +578,19 @@
 
   /* ----- A client's history ----- */
 
-  // Sample clients did eight weeks of another program before the first one on record, so there is something to compare with.
-  const sampleBefore = (client, until) => {
-    const other = SEED_STARTERS[(SEED_STARTERS.findIndex((t) => t.id === client.program) + 1) % SEED_STARTERS.length];
-    const start = addDays(mondayOf(until), -56);
-    return { name: other.name, weeks: 9, start, from: start, until, days: Array.from({ length: 63 }, (_, i) => other.days[i % other.days.length]) };
-  };
-  // The program that was running on a date. When a program is replaced, the old one is kept for its history.
+  const firstResult = (p) => (p.since > dayOne(p) ? p.since : dayOne(p));
   const checkIns = (client) => {
-    const runs = [...(load(KEYS.past, {})[client.id] ?? []).map(updateDays), getProgram(client)]
-      .map((p) => ({ ...p, from: p.since > p.start ? p.since : p.start, until: p.until ?? addDays(p.start, p.days.length) }));
-    runs.unshift(sampleBefore(client, runs.map((p) => p.from).sort()[0]));
-    const first = runs[0].from;
     const list = [];
-    for (let date = today(), n = 0; date >= first && n < 400; date = addDays(date, -1), n++) {
-      const program = runs.findLast((p) => date >= p.from && date < p.until);
-      const score = program && scoreDay(client, date, program);
-      if (!score) continue;
-      const i = daysBetween(program.start, date);
-      list.push({ date, program, score, day: program.days[i], week: Math.floor(i / 7) + 1, mood: moodOn(client, date, score), weight: weightOn(client, date), note: noteOn(client, date, score) });
-    }
+    getPrograms(client).reverse().forEach((program) => {
+      for (let date = endOf(program) < today() ? endOf(program) : today(); date >= firstResult(program); date = addDays(date, -1)) {
+        const score = scoreDay(client, date, program);
+        if (!score) continue;
+        const i = daysBetween(program.start, date);
+        list.push({ date, program, score, day: program.days[i], week: Math.floor(i / 7) + 1, mood: moodOn(client, date, score), weight: weightOn(client, date), note: noteOn(client, date, score) });
+      }
+    });
     return list; // newest first
   };
-  const keepProgram = (client, program, until) => saveIn(KEYS.past, client.id, [...(load(KEYS.past, {})[client.id] ?? []), { ...program, until }]);
-  const dropKept = (client) => saveIn(KEYS.past, client.id, (load(KEYS.past, {})[client.id] ?? []).slice(0, -1));
 
   const moodOn = (client, date, score) => (date === today() ? getMood(client) : find(MOODS, load(KEYS.moods, {})[dayKey(client.id, date)])
     ?? find(MOODS, score.overall >= 90 ? "fired-up" : score.overall >= 75 ? "good" : score.overall >= 55 ? "okay" : score.overall >= 35 ? "low" : "rough"));
@@ -616,38 +634,67 @@
 
   // The last sign of life: a check-off or a message.
   const lastCheckIn = (client) => Math.max(Date.now() - client.seen * 36e5, getMessages(client).findLast((m) => m.from === "client")?.at ?? 0);
-  // The next workout that isn't finished yet: [name, when, sessions]
+  // The next workout that isn't finished yet, also when it is in the next program: [name, when, sessions, program id]
   const nextUp = (client) => {
-    const { start, days } = getProgram(client);
-    const now = daysBetween(start, today());
     const done = scoreDay(client, today())?.training === 100;
-    const i = days.findIndex((d, n) => d?.sessions.length && (n > now || (n === now && !done)));
-    if (i < 0) return null;
-    const date = addDays(start, i);
-    return [days[i].sessions.map((w) => w.name).join(" + "), i === now ? "today" : i === now + 1 ? "tomorrow" : i - now < 7 ? fmt(date, { weekday: "long" }) : shortDate(date), days[i].sessions];
+    for (const p of getPrograms(client)) {
+      const i = p.days.findIndex((d, n) => {
+        const date = addDays(p.start, n);
+        return d?.sessions.length && date <= endOf(p) && (date > today() || (date === today() && !done));
+      });
+      if (i < 0) continue;
+      const date = addDays(p.start, i);
+      const wait = daysBetween(today(), date);
+      return [p.days[i].sessions.map((w) => w.name).join(" + "), wait === 0 ? "today" : wait === 1 ? "tomorrow" : wait < 7 ? fmt(date, { weekday: "long" }) : shortDate(date), p.days[i].sessions, p.id];
+    }
+    return null;
   };
 
-  // Weeks run Monday to Sunday. A program that begins mid-week keeps its real first day in "first".
-  const dayOne = (p) => p.first ?? p.start;
-  const rangeOf = (p) => `${shortDate(dayOne(p))} to ${shortDate(addDays(p.start, p.weeks * 7 - 1))}`;
+  const rangeOf = (p) => `${shortDate(dayOne(p))} to ${shortDate(endOf(p))}`;
   // Puts a week-by-week plan on the calendar from a date on. Days of week 1 before that date are left out.
   const onCalendar = ({ weeks, days }, from) => {
     const start = mondayOf(from);
     const skip = daysBetween(start, from);
     return { weeks, start, first: skip ? from : undefined, days: days.map((d, i) => (i < skip ? null : clone(d))) };
   };
-  // A replaced program stays in the client's check-in history, up to the day the new one takes over.
-  const keepOld = (client, old, start) => {
-    if ((old.since ?? old.start) >= today() || old.start >= today()) return false;
-    return keepProgram(client, old, [start > today() ? addDays(today(), 1) : today(), addDays(old.start, old.days.length)].sort()[0]);
+  // Whether a new program fits: { error }, or { ends } when a running or planned one would have to end early for it.
+  const fitProgram = (client, weeks, from) => {
+    const list = getPrograms(client);
+    const until = addDays(mondayOf(from), weeks * 7 - 1);
+    const now = programOn(client, today());
+    if (now && from <= today()) return { error: `${now.name} is running today. Pick tomorrow or later, so today's check-ins stay with it.` };
+    const later = list.find((p) => dayOne(p) >= from && dayOne(p) <= until);
+    if (later) return { error: `That overlaps ${later.name}, ${rangeOf(later)}. Pick another start date or length.` };
+    const ends = list.find((p) => dayOne(p) < from && endOf(p) >= from);
+    return ends && from <= today() ? { error: `That overlaps ${ends.name}, ${rangeOf(ends)}. Pick a later start date.` } : { ends };
   };
-  // Gives a client a copy of a program. Returns a function that takes it back, or null if it couldn't be saved.
-  const giveProgram = (client, program, from) => {
-    const old = getProgram(client);
-    freezeWeek(client);
-    if (!saveProgram(client, { name: program.name, ...onCalendar(program, from), since: today() })) return null;
-    const kept = keepOld(client, old, from);
-    return () => { saveProgram(client, old); if (kept) dropKept(client); };
+  // Lets a program run its full length again, or up to the day before another one starts.
+  const endBefore = (p, date) => {
+    const { end, ...whole } = p;
+    return date && fullEnd(p) >= date ? { ...whole, end: addDays(date, -1) } : whole;
+  };
+  // Adds a copy of a program to a client's list, next to the ones already there. Returns its id, or null if it couldn't be saved.
+  const addProgram = (client, program, from) => {
+    const { ends } = fitProgram(client, program.weeks, from);
+    const added = { id: newId(), name: program.name, ...onCalendar(program, from), since: today() };
+    return savePrograms(client, [...getPrograms(client).map((p) => (p.id === ends?.id ? endBefore(p, from) : p)), added]) ? added.id : null;
+  };
+  // Checks the dates in a form, asks before another program has to end early, then runs go. go returns a problem, or nothing.
+  const askToFit = (client, name, weeks, input, go) => {
+    const from = input.value;
+    const { error, ends } = fitProgram(client, weeks, from);
+    if (error) return invalid(input, error);
+    if (!ends) return go();
+    openSheet({
+      title: `End ${ends.name} on ${shortDate(addDays(from, -1))} and start ${name} on ${shortDate(from)}?`, submit: "End and start", cancel: "Go back", small: true,
+      body: `<p>${esc(ends.name)} was planned until ${shortDate(endOf(ends))}. All its days and check-ins are kept, and it moves to ${esc(firstName(client))}'s past programs.</p>`,
+      onSubmit: () => {
+        const problem = go();
+        if (!problem) input.closest("dialog").close();
+        return problem;
+      }
+    });
+    return true; // the form stays open under the question
   };
 
   const nextHtml = (client) => {
@@ -658,7 +705,7 @@
   // Where a program is in its run, for example "Week 2 of 4".
   const placeOf = (p) => {
     const i = daysBetween(p.start, today());
-    return dayOne(p) > today() ? "Not started yet" : i >= p.weeks * 7 ? "Finished" : `Week ${Math.floor(i / 7) + 1} of ${p.weeks}`;
+    return dayOne(p) > today() ? "Not started yet" : endOf(p) < today() ? (endOf(p) < fullEnd(p) ? `Ended in week ${weeksIn(p)} of ${p.weeks}` : "Finished") : `Week ${Math.floor(i / 7) + 1} of ${p.weeks}`;
   };
   // The scores of the days that are over, for one week or the whole program.
   const pastScores = (client, p, from = 0, to = p.days.length) => p.days.slice(from, to).map((_, i) => addDays(p.start, from + i)).filter((date) => date < today()).map((date) => scoreDay(client, date, p));
@@ -673,7 +720,7 @@
   const programText = (client) => {
     const p = getProgram(client);
     const place = placeOf(p);
-    if (place === "Finished") return `${p.name}, finished ${shortDate(addDays(p.start, p.weeks * 7 - 1))}`;
+    if (statusOf(p) === "Past") return `${p.name}, finished ${shortDate(endOf(p))}`;
     return dayOne(p) > today() ? `${p.name}, starts ${shortDate(dayOne(p))}` : `${p.name}, ${place.toLowerCase()}`;
   };
 
@@ -725,7 +772,8 @@
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       form.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
-      const error = onSubmit(form);
+      const error = onSubmit(form); // a message, nothing when all went well, or true to just stay open
+      if (error === true) return;
       if (!error) return dialog.close();
       form.querySelector("footer .error").textContent = error;
       form.querySelector("[aria-invalid]")?.focus();
@@ -1066,7 +1114,7 @@
     document.title = `${client.name} | RIUP Coach`;
     const TABS = [["overview", "Overview"], ["program", "Program"], ["checkins", "Check-ins"], ["messages", "Messages"]];
     let tab = null;
-    let range = "program";  // shared by Overview and Check-ins
+    let picked = null;      // the program Overview and Check-ins show: its id, "all", or null for the current one
     let openDate = null;    // the check-in that is unfolded
     let openWeeks = null;   // the weeks that are unfolded, or null for just the newest one
     let filter = "all";     // which check-ins are listed
@@ -1076,30 +1124,43 @@
 
     const drawHead = () => {
       const p = getProgram(client);
+      const coming = comingUp(client);
+      const next = coming?.id === p.id ? null : coming;
       $("profileHead").innerHTML = `${avatar(client)}
         <div><div class="title-row"><h1>${esc(client.name)}</h1>${isArchived(client) ? '<span class="info-tag">Archived</span>' : statusTag(summarize(client).status)}</div>
-          <p><strong>${esc(p.name)}</strong> · ${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p></div>
-        <div class="actions"><button class="btn${tab === "messages" ? " quiet" : ""}" type="button" data-go="messages">Message</button><button class="btn quiet" id="headProgram" type="button">${tab === "program" ? "Program details" : "Edit program"}</button>${menuHtml(client)}</div>`;
+          <p><strong>${esc(p.name)}</strong> · ${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p>${next ? `<p class="next-program">Next: ${esc(next.name)}, <span class="when">${shortDate(dayOne(next))}</span></p>` : ""}</div>
+        <div class="actions"><button class="btn" id="newProgram" type="button">New program</button><button class="btn quiet" id="saveTemplate" type="button">Save as template</button>${menuHtml(client)}</div>`;
       $("tabs").innerHTML = TABS.map(([id, label]) => `<button type="button" role="tab" id="for-${id}" data-go="${id}" aria-controls="tab-${id}" aria-selected="${id === tab}"${id === tab ? "" : ' tabindex="-1"'}>${label}${id === "messages" && isUnread(client) ? '<i class="dot"><span class="visually-hidden"> unread</span></i>' : ""}</button>`).join("");
     };
 
-    /* ----- The time range, for Overview and Check-ins ----- */
+    /* ----- The program that Overview and Check-ins show ----- */
 
-    const RANGES = [["7", "7 days"], ["14", "14 days"], ["30", "30 days"], ["90", "90 days"], ["program", "This program"], ["all", "All time"]];
-    const rangeHtml = () => `<label class="range-pick"><span class="visually-hidden">Time range</span><select id="range">${RANGES.map(([id, label]) => `<option value="${id}"${id === range ? " selected" : ""}>${label}</option>`).join("")}</select></label>`;
-    // The days in the range, and the check-ins on them, newest first. A range ends today, or on the last day of a finished program.
-    const inRange = () => {
-      const p = getProgram(client);
+    const pickHtml = () => {
+      const list = getPrograms(client);
+      const of = (status) => list.filter((p) => statusOf(p) === status);
+      const now = getProgram(client).id;
+      const say = { Current: () => "current", Upcoming: (p) => `starts ${shortDate(dayOne(p))}`, Past: rangeOf };
+      return `<label class="range-pick"><span class="visually-hidden">Program to show</span><select id="programPick">${[...of("Current"), ...of("Upcoming"), ...of("Past").reverse()].map((p) => `<option value="${p.id}"${p.id === (picked ?? now) ? " selected" : ""}>${esc(p.name)} (${say[statusOf(p)](p)})</option>`).join("")}<option value="all"${picked === "all" ? " selected" : ""}>All time</option></select></label>`;
+    };
+    // The program picked (null for all time), the days it covers so far, and the check-ins on them, newest first.
+    const showing = () => {
+      const list = getPrograms(client);
+      if (picked !== "all" && !find(list, picked)) picked = null; // removed, or never picked
+      const p = picked === "all" ? null : find(list, picked) ?? getProgram(client);
       const all = checkIns(client);
-      const end = addDays(p.start, p.weeks * 7 - 1);
-      const from = range === "program" ? [dayOne(p), p.since ?? ""].sort()[1] : [range === "all" ? "" : addDays(today(), 1 - range), all.at(-1)?.date ?? today()].sort()[1]; // no earlier than the first check-in
-      const to = range === "program" && end < today() ? end : today();
-      return { p, all, from, to, days: all.filter((d) => d.date >= from && d.date <= to) };
+      const days = p ? all.filter((d) => d.program.id === p.id) : all;
+      const from = p ? firstResult(p) : all.at(-1)?.date ?? today();
+      const to = p && endOf(p) < today() ? endOf(p) : today();
+      return { list, p, all, from, to, days };
     };
     const between = (from, to) => `<span class="when">${shortDate(from)} to ${shortDate(to)}</span>`;
     // Today only counts once it's over.
     const finished = (days) => days.filter((d) => d.date < today());
-    const notStarted = (p) => `${esc(p.name)} starts <span class="when">${shortDate(dayOne(p))}</span>. Pick another time range to see what came before.`;
+    // Takes the place of everything else while the program picked hasn't started.
+    const waitingHtml = (p) => {
+      const other = getProgram(client);
+      return `<section class="not-started"><h2>${esc(p.name)} starts ${shortDate(dayOne(p))}</h2><p class="hint">Results show up here after the first full day.</p>${other.id === p.id ? "" : `<button class="link" type="button" data-see="${other.id}">View ${esc(other.name)} results</button>`}</section>`;
+    };
 
     /* ----- Overview ----- */
 
@@ -1107,21 +1168,27 @@
       const said = `${name}${running ? " so far" : ""}${dates ? `, ${dates}` : ""}: ${avg.overall === null ? empty : `${avg.overall}%. ${PILLARS.map(([key, title]) => `${title} ${avg[key] === null ? "none" : `${avg[key]}%`}`).join(", ")}`}`;
       return `<li${running ? ' class="running"' : ""} tabindex="0" role="img" aria-label="${said}"><b>${avg.overall === null ? "" : `${avg.overall}%`}</b><span>${avg.overall === null ? "" : PILLARS.map(([key]) => `<i class="p-${key}" style="height:${avg[key] ?? 0}%"></i>`).join("")}</span><small>${label}</small></li>`;
     };
-    // One group of bars per day for up to 14 days, otherwise per week.
-    const barsHtml = ({ p, from, to, days }) => {
-      if (range === "7" || range === "14") {
-        const length = daysBetween(from, to) + 1;
-        return Array.from({ length }, (_, i) => addDays(from, i)).map((date) => bar(`${fmt(date, { weekday: length > 7 ? "narrow" : "short" })}<br>${toDate(date).getDate()}`, dayDate(date), averageScores([days.find((d) => d.date === date)?.score]), "", { running: date === today() })).join("");
-      }
-      const first = range === "program" ? p.start : mondayOf(from);
-      const count = range === "program" ? p.weeks : Math.floor(daysBetween(first, to) / 7) + 1;
-      return Array.from({ length: count }, (_, w) => {
-        const [start, end] = [addDays(first, w * 7), addDays(first, w * 7 + 6)];
-        const avg = averageScores(finished(days).filter((d) => d.date >= start && d.date <= end).map((d) => d.score));
-        const dates = `${shortDate(start)} to ${shortDate(end)}`;
-        const more = { running: start <= today() && end >= today(), empty: start > today() ? "upcoming" : "no results" };
-        return range === "program" ? bar(w + 1, `Week ${w + 1}`, avg, dates, more) : bar(shortDate(start), "Week", avg, dates, more);
-      }).join("");
+    // One group of bars per week of a program, or per program for all time.
+    const barsHtml = ({ list, p, days }) => {
+      const average = (rows) => averageScores(finished(rows).map((d) => d.score));
+      if (!p) return list.filter((x) => dayOne(x) <= today()).map((x) => bar(esc(x.name), esc(x.name), average(days.filter((d) => d.program.id === x.id)), rangeOf(x), { running: statusOf(x) === "Current" })).join("");
+      return weeksOf(p).map(([start, end], w) => bar(w + 1, `Week ${w + 1}`, average(days.filter((d) => d.date >= start && d.date <= end)), `${shortDate(start)} to ${shortDate(end)}`, { running: start <= today() && end >= today(), empty: start > today() ? "upcoming" : "no results" })).join("");
+    };
+    // The first and last day of each week.
+    const weeksOf = (p) => Array.from({ length: weeksIn(p) }, (_, w) => [addDays(p.start, w * 7), addDays(p.start, w * 7 + 6)]);
+    const countMood = (days, mood) => days.filter((d) => d.mood === mood).length;
+    const usualMood = (days) => days.map((d) => d.mood).reduce((best, m) => (countMood(days, m) > countMood(days, best) ? m : best)); // a tie goes to the latest
+    // One dot per week, on the line of the mood that came up most.
+    const moodHtml = ({ p, from, to, days }) => {
+      const first = mondayOf(from);
+      const weeks = p ? weeksOf(p) : Array.from({ length: Math.floor(daysBetween(first, to) / 7) + 1 }, (_, w) => [addDays(first, w * 7), addDays(first, w * 7 + 6)]);
+      return `<div class="week-chart mood-chart${p ? "" : " dated"}"><div class="mood-lines" aria-hidden="true">${[...MOODS].reverse().map((m) => `<span>${m.label}</span>`).join("")}</div><ol>${weeks.map(([start, end], w) => {
+        const rows = days.filter((d) => d.date >= start && d.date <= end);
+        const mood = rows.length ? usualMood(rows) : null;
+        const running = start <= today() && end >= today();
+        const said = `${p ? `Week ${w + 1}, ` : ""}${shortDate(start)} to ${shortDate(end)}: ${mood ? `mostly ${mood.label}. ${[...MOODS].reverse().filter((m) => countMood(rows, m)).map((m) => `${m.label} ${plural(countMood(rows, m), "day")}`).join(", ")}` : start > today() ? "upcoming" : "no check-ins"}`;
+        return `<li${running ? ' class="running"' : ""} tabindex="0" role="img" aria-label="${said}"><span>${mood ? `<i style="--level:${MOODS.indexOf(mood)}"></i>` : ""}</span><small>${p ? w + 1 : shortDate(start)}</small></li>`;
+      }).join("")}</ol><div class="tip" hidden></div></div>`;
     };
 
     const drawWeight = ({ from, to }) => {
@@ -1136,67 +1203,66 @@
       const change = points.length ? Math.round((values.at(-1) - values[0]) * 10) / 10 : 0;
       $("weightNow").innerHTML = points.length ? `<strong>${pounds(values.at(-1))}</strong> <span class="hint">${change === 0 ? "no change" : `${change < 0 ? "down" : "up"} ${Math.abs(change)} lb`} since <span class="when">${shortDate(points[0].date)}</span></span>` : "";
     };
-    const drawMood = ({ days }) => {
-      const points = days.map((d) => ({ date: d.date, value: MOODS.indexOf(d.mood) })).reverse();
-      trend($("moodChart"), points, { name: "Mood", say: (v) => MOODS[v].label, height: 210, dots: points.length <= 31, ticks: points.length ? MOODS.map((m, i) => [i, m.label]) : [] });
-    };
-    const drawCharts = () => { const now = inRange(); drawWeight(now); drawMood(now); };
-
-    // The average of the range, and how it moved from the same number of days before it.
-    const progressHtml = ({ p, all, from, to, days }) => {
+    // The average, and how it compares with the program before.
+    const progressHtml = ({ list, p, all, from, to, days }) => {
       const avg = averageScores(finished(days).map((d) => d.score));
-      if (avg.overall === null) return `<p class="hint">${range === "program" && dayOne(p) > today() ? notStarted(p) : "Progress shows up after the first full day."}</p>`;
-      const length = daysBetween(from, to) + 1;
-      const [first, last] = [addDays(from, -length), addDays(from, -1)];
-      const earlier = all.filter((d) => d.date >= first && d.date <= last);
-      const known = range !== "all" && earlier.length >= length / 2; // a few stray days would make an unfair comparison
-      const before = known ? averageScores(earlier.map((d) => d.score)) : {};
+      if (avg.overall === null) return '<p class="hint">Progress shows up after the first full day.</p>';
+      const earlier = p && list.findLast((x) => endOf(x) < from && all.some((d) => d.program.id === x.id));
+      const before = earlier ? averageScores(all.filter((d) => d.program.id === earlier.id).map((d) => d.score)) : {};
       const change = (key) => {
         const by = avg[key] === null || (before[key] ?? null) === null ? null : avg[key] - before[key];
-        return by === null ? "" : `<span class="change${by ? (by > 0 ? " up" : " down") : ""}" title="It was ${before[key]}% before">${by > 0 ? "+" : ""}${by}%</span>`;
+        return by === null ? "" : `<span class="change${by ? (by > 0 ? " up" : " down") : ""}" title="It was ${before[key]}% in ${esc(earlier.name)}">${by > 0 ? "+" : ""}${by}%</span>`;
       };
       return `<div class="since"><p><strong class="big">${avg.overall}%</strong>${change("overall")}<span class="hint">average, ${between(from, to)}</span></p><div class="averages">${PILLARS.map((x) => `<div>${pillarBar(x, avg[x[0]], true)}${change(x[0])}</div>`).join("")}</div></div>
-        ${range === "all" ? "" : `<p class="hint compared">${known ? `Change compared with ${between(first, last)}` : "Not enough earlier check-ins to compare with"}</p>`}`;
+        ${earlier ? `<p class="hint compared">Change compared with ${esc(earlier.name)}</p>` : ""}`;
     };
 
     const drawOverview = () => {
-      const now = inRange();
+      const now = showing();
+      const { p } = now;
       const mood = getMood(client);
       const next = nextUp(client);
-      const byDay = range === "7" || range === "14";
-      $("tab-overview").innerHTML = `<div class="tab-top"><dl class="facts"><div><dt>Mood today</dt><dd class="mood-cell">${face(mood)}${mood.label}</dd></div><div><dt>Last check-in</dt><dd>${ago(lastCheckIn(client))}</dd></div><div><dt>Next up</dt><dd>${nextHtml(client)}</dd></div></dl>${rangeHtml()}</div>
+      const top = `<div class="tab-top"><dl class="facts"><div><dt>Mood today</dt><dd class="mood-cell">${face(mood)}${mood.label}</dd></div><div><dt>Last check-in</dt><dd>${ago(lastCheckIn(client))}</dd></div><div><dt>Next up</dt><dd>${nextHtml(client)}</dd></div></dl>${pickHtml()}</div>`;
+      if (p && statusOf(p) === "Upcoming") { $("tab-overview").innerHTML = top + waitingHtml(p); return; }
+      const showNext = next && (!p || next[3] === p.id);
+      $("tab-overview").innerHTML = `${top}
       <div class="overview">
         <section><div class="section-head"><h2>Progress</h2></div>${progressHtml(now)}</section>
-        <section><div class="section-head"><h2>${byDay ? "Day by day" : "Week by week"}</h2><p class="legend">${PILLARS.map(([key, label]) => `<span class="p-${key}">${label}</span>`).join("")}</p></div><div class="week-chart${byDay ? " by-day" : range === "program" ? "" : " dated"}"><ol>${barsHtml(now)}</ol><div class="tip" hidden></div></div></section>
+        <section><div class="section-head"><h2>${p ? `${esc(p.name)} \u00b7 week by week` : "All time \u00b7 by program"}</h2><p class="legend">${PILLARS.map(([key, label]) => `<span class="p-${key}">${label}</span>`).join("")}</p></div><div class="week-chart${p ? "" : " programs"}"><ol>${barsHtml(now)}</ol><div class="tip" hidden></div></div></section>
         <section><div class="section-head"><h2>Weight</h2></div><p id="weightNow"></p><div class="trend" id="weightChart"></div></section>
-        <section><div class="section-head"><h2>Mood</h2></div><div class="trend" id="moodChart"></div></section>
-        ${next ? `<section class="next-workout"><div class="section-head"><h2>Next workout</h2><span class="when">${next[1][0].toUpperCase()}${next[1].slice(1)}</span></div>${next[2].length === 1 ? `<h4>${esc(next[0])}</h4>` : ""}<div class="plans">${planHtml(next[2])}</div></section>` : ""}
+        <section><div class="section-head"><h2>Mood</h2><span class="hint">Most common each week</span></div>${moodHtml(now)}</section>
+        ${showNext ? `<section class="next-workout"><div class="section-head"><h2>Next workout</h2><span class="when">${next[1][0].toUpperCase()}${next[1].slice(1)}</span></div>${next[2].length === 1 ? `<h4>${esc(next[0])}</h4>` : ""}<div class="plans">${planHtml(next[2])}</div></section>` : ""}
       </div>`;
-      const bars = $("tab-overview").querySelector(".week-chart ol");
-      const running = bars.querySelector(".running");
-      if (running) bars.scrollLeft = running.offsetLeft - bars.clientWidth / 2; // only matters when they don't all fit
-      drawCharts();
+      $("tab-overview").querySelectorAll(".week-chart ol").forEach((list) => {
+        const running = list.querySelector(".running");
+        if (running) list.scrollLeft = running.offsetLeft - list.clientWidth / 2; // only matters when they don't all fit
+      });
+      drawWeight(now);
     };
-    // Week bars share one tooltip.
+    // The bars of a chart share one tooltip, and so do the mood dots.
     const weekTip = (e) => {
-      const chart = $("tab-overview").querySelector(".week-chart");
-      if (!chart) return;
-      const tip = chart.querySelector(".tip");
+      $("tab-overview").querySelectorAll(".week-chart .tip").forEach((tip) => { tip.hidden = true; });
       const bar = ["pointerover", "focusin"].includes(e.type) && e.target.closest(".week-chart li");
-      tip.hidden = !bar;
       if (!bar) return;
+      const chart = bar.closest(".week-chart");
+      const tip = chart.querySelector(".tip");
+      tip.hidden = false;
       tip.textContent = bar.getAttribute("aria-label");
       const half = tip.offsetWidth / 2;
-      tip.style.left = `${Math.min(Math.max(bar.offsetLeft - bar.parentElement.scrollLeft + bar.offsetWidth / 2, half), Math.max(chart.clientWidth - half, half))}px`;
+      const middle = bar.getBoundingClientRect().left - chart.getBoundingClientRect().left + bar.offsetWidth / 2;
+      tip.style.left = `${Math.min(Math.max(middle, half), Math.max(chart.clientWidth - half, half))}px`;
     };
     ["pointerover", "pointerleave", "focusin", "focusout"].forEach((type) => $("tab-overview").addEventListener(type, weekTip));
     $("main").addEventListener("change", (e) => {
-      if (e.target.id !== "range") return;
-      range = e.target.value;
-      openWeeks = null;
-      DRAW[tab]();
-      $("range").focus({ preventScroll: true });
+      if (e.target.id === "programPick") pick(e.target.value);
     });
+    const pick = (id) => {
+      picked = id;
+      openWeeks = null;
+      month = null;
+      DRAW[tab]();
+      $("programPick").focus({ preventScroll: true });
+    };
 
     /* ----- Check-ins ----- */
 
@@ -1227,12 +1293,11 @@
       const avg = averageScores(finished(days).map((d) => d.score));
       const weights = days.filter((d) => d.weight !== null).map((d) => d.weight);
       const change = weights.length > 1 ? Math.round((weights[0] - weights.at(-1)) * 10) / 10 : null;
-      const count = (mood) => days.filter((d) => d.mood === mood).length;
-      const mood = days.map((d) => d.mood).reduce((best, m) => (count(m) > count(best) ? m : best)); // a tie goes to the latest
+      const mood = usualMood(days);
       const start = addDays(program.start, (week - 1) * 7);
       return `<li class="ci-week${open ? " open" : ""}" data-week="${group.key}">
         <button class="ci-week-head" type="button" aria-expanded="${open}">${icon("chevron")}
-          <span class="ci-title"><b>Week ${week}</b> \u00b7 ${between(start, addDays(start, 6))}${program.start === getProgram(client).start ? "" : `<small>${esc(program.name)}</small>`}</span>
+          <span class="ci-title"><b>Week ${week}</b> \u00b7 ${between(start, addDays(start, 6))}${picked === "all" ? `<small>${esc(program.name)}</small>` : ""}</span>
           <strong class="ci-score">${percent(avg.overall)}</strong>
           <span class="ci-pillars">${PILLARS.map((x) => pillarBar(x, avg[x[0]], false)).join("")}</span>
           <span class="mood-cell" title="Most common mood">${face(mood)}<span class="ci-mood">${mood.label}</span></span>
@@ -1263,13 +1328,14 @@
     };
 
     const drawCheckIns = () => {
-      const { p, from, to, days: raw } = inRange();
+      const { p, from, to, days: raw } = showing();
+      if (p && statusOf(p) === "Upcoming") { $("tab-checkins").innerHTML = `<div class="tab-top">${pickHtml()}</div>${waitingHtml(p)}`; return; }
       const days = raw.map((d) => ({ ...d, flags: flagsOf(client, d) }));
       const test = { all: () => true, flagged: (d) => d.flags.length > 0, notes: (d) => !!d.note, missed: (d) => d.flags.includes("Missed workout") };
       const matches = test[filter];
       const groups = [];
       days.forEach((d) => {
-        const key = `${d.program.start}|${d.program.from}|${d.week}`;
+        const key = `${d.program.id}|${d.week}`;
         let group = groups.at(-1);
         if (group?.key !== key) groups.push(group = { key, program: d.program, week: d.week, days: [], shown: [] });
         group.days.push(d);
@@ -1278,9 +1344,9 @@
       const found = groups.filter((g) => g.shown.length);
       // Normally just the current week is open. A filter opens every week it finds something in.
       openWeeks ??= new Set((filter === "all" ? found.slice(0, 1) : found).map((g) => g.key));
-      const none = !days.length ? (range === "program" && dayOne(p) > today() ? notStarted(p) : "No check-ins in this time range.") : { flagged: "Nothing flagged in this time range.", notes: "No notes in this time range.", missed: "No missed workouts in this time range." }[filter];
+      const none = !days.length ? "No check-ins yet." : { flagged: "Nothing flagged.", notes: "No notes.", missed: "No missed workouts." }[filter];
       $("tab-checkins").innerHTML = `<div class="tab-top"><div class="chips" role="group" aria-label="Show">${FILTERS.map(([id, label]) => `<button class="chip" type="button" data-filter="${id}" aria-pressed="${id === filter}">${label}<span>${days.filter(test[id]).length}</span></button>`).join("")}</div>
-          <div class="ci-tools"><div class="segments small" role="group" aria-label="View">${[["list", "List"], ["calendar", "Calendar"]].map(([id, label]) => `<button type="button" data-view="${id}" aria-pressed="${id === view}">${label}</button>`).join("")}</div>${rangeHtml()}</div></div>
+          <div class="ci-tools"><div class="segments small" role="group" aria-label="View">${[["list", "List"], ["calendar", "Calendar"]].map(([id, label]) => `<button type="button" data-view="${id}" aria-pressed="${id === view}">${label}</button>`).join("")}</div>${pickHtml()}</div></div>
         ${view === "calendar" && days.length ? calendarHtml(days, matches, from, to) : found.length ? `<ul class="ci-weeks">${found.map(weekGroup).join("")}</ul>` : `<p class="hint">${none}</p>`}`;
     };
     $("tab-checkins").addEventListener("click", (e) => {
@@ -1338,12 +1404,11 @@
 
     /* ----- Tabs ----- */
 
-    const drawProgram = () => {
-      planner ??= initPrograms({ fixed: client, changed: drawHead });
-    };
+    const drawProgram = () => planner ??= initPrograms({ fixed: client, changed: drawHead });
     const DRAW = { overview: drawOverview, program: drawProgram, checkins: drawCheckIns, messages: drawMessages };
     const show = (next) => {
       tab = next;
+      ["overview", "checkins"].forEach((id) => { if (id !== tab) $(`tab-${id}`).innerHTML = ""; }); // both hold the program menu
       TABS.forEach(([id]) => { $(`tab-${id}`).hidden = id !== tab; });
       DRAW[tab](); // before the header, so opening Messages also clears its unread mark
       drawHead();
@@ -1353,16 +1418,20 @@
     const go = (next, then) => (next === tab ? then?.() : leaveGuard(() => { show(next); then?.(); }));
 
     $("main").addEventListener("click", (e) => {
-      // "Edit program" opens today in the calendar. Once there, the button is "Program details".
-      if (e.target.closest("#headProgram")) {
-        if (tab === "program") return planner.openDetails(() => $("headProgram").focus({ preventScroll: true }));
-        return go("program", () => planner.openToday());
+      const see = e.target.closest("[data-see]");
+      if (see) return pick(see.dataset.see);
+      // Both work from any tab. A new program ends up on the Program tab, open on the page.
+      if (e.target.closest("#newProgram")) {
+        return drawProgram().newProgram(null, () => {
+          if (tab !== "program") show("program");
+          queueMicrotask(() => $("programList").querySelector('[aria-pressed="true"]').focus({ preventScroll: true })); // once the form has closed
+        });
       }
+      if (e.target.closest("#saveTemplate")) return drawProgram().saveTemplate(tab === "program" ? null : getProgram(client));
       const button = e.target.closest("[data-go]");
       if (!button) return;
       const next = button.dataset.go;
-      const fromTabs = button.getAttribute("role") === "tab";
-      go(next, () => (next === "messages" && !fromTabs ? $("messageText") : $(`for-${next}`)).focus({ preventScroll: true }));
+      go(next, () => $(`for-${next}`).focus({ preventScroll: true }));
     });
     $("tabs").addEventListener("keydown", (e) => {
       const at = TABS.findIndex(([id]) => id === tab);
@@ -1373,7 +1442,7 @@
       go(next, () => $(`for-${next}`).focus());
     });
     wireMenu($("profileHead"), () => client, { archived: drawHead, deleted: () => { location.href = "index.html"; } });
-    window.addEventListener("resize", () => { if (tab === "overview") drawCharts(); });
+    window.addEventListener("resize", () => { if (tab === "overview" && $("weightChart")) drawWeight(showing()); });
 
     show(TABS.some(([id]) => id === asked.get("tab")) ? asked.get("tab") : "overview");
     keepFresh(() => {
@@ -2132,20 +2201,22 @@
   // On a client's profile this is their dated program (fixed). On the Programming page it is a blank program to build.
   const MAX_WEEKS = 52;
   const plannerHtml = (fixed) => `<div class="plan-main">
-          <div class="page-head">
-            ${fixed ? '<h2 class="visually-hidden">Program</h2>' : "<h1>Programming</h1>"}
+          ${fixed ? `<h2 class="visually-hidden">Program</h2>
+          <div class="program-list" id="programList"></div>
+          <button class="btn quiet phone-only" id="drawerToggle" type="button" aria-expanded="false" aria-controls="drawer">Library</button>` : `<div class="page-head">
+            <h1>Programming</h1>
             <div class="actions">
               <button class="btn quiet phone-only" id="drawerToggle" type="button" aria-expanded="false" aria-controls="drawer">Library</button>
               <button class="btn quiet" id="undo" type="button" disabled>Undo</button>
               <button class="btn quiet" id="saveTemplate" type="button">Save as template</button>
-              ${fixed ? '<button class="btn quiet" id="newProgram" type="button">New program</button>' : '<button class="btn" id="assign" type="button">Assign</button>'}
+              <button class="btn" id="assign" type="button">Assign</button>
             </div>
-          </div>
+          </div>`}
           ${fixed ? `<section class="plan-card" id="planCard" aria-labelledby="planTitle">
             <div>
               <h2 id="planTitle"></h2>
               <div id="planAbout"></div>
-              <button class="outline" id="editDetails" type="button">Edit details</button>
+              <div class="plan-tools"><button class="outline" id="editDetails" type="button">Edit details</button><button class="outline" id="removeProgram" type="button">Remove program</button><button class="outline" id="duplicateProgram" type="button">Duplicate as new program</button><button class="outline" id="undo" type="button" disabled>Undo</button></div>
             </div>
             <div class="plan-numbers" id="planNumbers">
               <p id="summary"></p>
@@ -2189,12 +2260,15 @@
     let baseline = "";     // what the editor held when it matched the saved day
     let dirty = false;     // the editor holds changes that aren't saved
     let dragging = null;
+    let viewed = null;     // which of the client's programs is on the page, or null for the current one
+    let showPast = false;  // the list of past programs is unfolded
     const undoStack = [];
     const weeksBox = $("weeks");
     const narrow = matchMedia("(max-width: 720px)");
 
     $("drawerClose").innerHTML = icon("close");
-    const program = () => (fixed ? getProgram(client) : build);
+    const program = () => (fixed ? find(getPrograms(client), viewed) ?? programToEdit(client) : build);
+    const locked = () => fixed && statusOf(program()) === "Past"; // what's done stays as it was
     const saveCurrent = (next) => {
       if (fixed) return saveProgram(client, next);
       build = next;
@@ -2226,13 +2300,15 @@
 
     // Returns false only when the browser refused to save.
     const commit = (change, message) => {
+      if (locked()) { toast("Past programs can't be changed. Duplicate it as a new program instead."); return false; }
+      const list = fixed && getPrograms(client);
       const before = clone(program());
       const next = clone(before);
       change(next);
       next.days = next.days.map((d) => (isBlank(d) ? null : d));
       if (JSON.stringify(before) === JSON.stringify(next)) return true;
       if (!saveCurrent(next)) { render(); return false; }
-      undoStack.push({ program: before });
+      undoStack.push(fixed ? { list, viewed } : { program: before });
       if (undoStack.length > 40) undoStack.shift();
       render();
       if (message) toast(message, undo);
@@ -2240,10 +2316,13 @@
     };
     const undo = () => undoStack.length && guard(() => {
       const step = undoStack.pop();
-      const moved = step.program.start !== program().start;
-      saveCurrent(fixed ? step.program : { ...step.program, name: build.name }); // the name has its own field, so undo leaves it alone
-      if (step.kept) dropKept(client);
-      if (moved) resetView();
+      if (fixed) {
+        const from = program();
+        savePrograms(client, step.list);
+        viewed = step.viewed;
+        const now = program();
+        if (now.id !== from.id || now.start !== from.start) resetView();
+      } else saveCurrent({ ...step.program, name: build.name }); // the name has its own field, so undo leaves it alone
       render();
     });
 
@@ -2280,6 +2359,7 @@
       return day;
     };
     const apply = (i, item) => {
+      if (locked()) return commit();
       // The day in the editor only changes through its draft.
       if (i === openDay) {
         if (["workouts", "meals", "tasks"].includes(item.kind)) return addToEditor(item);
@@ -2356,6 +2436,7 @@
       renderLibrary();
     };
     const copyDay = (i) => {
+      if (locked()) return;
       const draft = dirty && i === openDay ? readDraft() : { day: program().days[i] };
       if (!draft) return;
       const { day } = draft;
@@ -2379,6 +2460,7 @@
     const dayCell = (p, i) => {
       const day = p.days[i];
       const date = dateIn(p, i);
+      if (date && date > endOf(p)) return `<div class="day after"><span class="day-date">${fmt(date, { weekday: "short" })} ${toDate(date).getDate()}</span><span class="hint">After the end</span></div>`;
       const isToday = date === today();
       const past = isPast(p, i);
       const name = dayName(p, i, SHORT_DAY);
@@ -2402,7 +2484,7 @@
           ${results ? `${sessions.length ? `<b class="past-name">${esc(sessionsName(sessions))}</b>` : ""}${PILLARS.map((x) => pillarBar(x, score[x[0]], false, x[0] === "training" && day.rest ? "Rest" : "None")).join("")}`
             : lines.map(([symbol, pillar, html]) => `<span class="line p-${pillar}">${icon(symbol)}<span>${html}</span></span>`).join("") + (past && day ? '<span class="hint">No results</span>' : "")}
         </button>
-        <div class="day-tools"><button type="button" data-act="copy" aria-label="Copy ${name}" title="Copy day">${icon("copy")}</button></div>
+        ${locked() ? "" : `<div class="day-tools"><button type="button" data-act="copy" aria-label="Copy ${name}" title="Copy day">${icon("copy")}</button></div>`}
       </div>`;
     };
 
@@ -2419,18 +2501,34 @@
         <span class="week-dates">${p.start ? `${shortDate(dateIn(p, w * 7))} to ${shortDate(dateIn(p, w * 7 + 6))}` : ""}</span>
         ${done ? `<span class="week-results">${avg.overall === null ? '<span class="hint">No results</span>' : `<strong>${avg.overall}%</strong><span class="dots">${PILLARS.map((x) => pillarDot(x, avg[x[0]])).join(" ")}</span>`}</span>` : ""}
         ${open || !p.start || done ? "" : current ? '<span class="progress-tag">In progress</span>' : '<span class="upcoming">Upcoming</span>'}
-        ${open && (w < p.weeks - 1 || (!fixed && p.weeks < MAX_WEEKS && p.days.slice(w * 7).some(Boolean))) ? `<button class="outline" type="button" data-dup aria-label="Duplicate week ${w + 1} to week ${w + 2}">Duplicate to week ${w + 2}</button>` : ""}
+        ${open && !locked() && (w < weeksIn(p) - 1 || (!fixed && p.weeks < MAX_WEEKS && p.days.slice(w * 7).some(Boolean))) ? `<button class="outline" type="button" data-dup aria-label="Duplicate week ${w + 1} to week ${w + 2}">Duplicate to week ${w + 2}</button>` : ""}
         ${!fixed && p.weeks > 1 ? `<button class="icon-btn" type="button" data-drop aria-label="Remove week ${w + 1}" title="Remove week">${icon("trash")}</button>` : ""}
       </div>`;
+    };
+
+    // The client's programs, to pick the one on the page. Past ones are folded away until one is open or asked for.
+    const drawList = (now) => {
+      const list = getPrograms(client);
+      const about = { Current: (p) => `${placeOf(p)}${endOf(p) < fullEnd(p) ? ` \u00b7 ends ${shortDate(endOf(p))}` : ""}`, Upcoming: (p) => `starts ${shortDate(dayOne(p))}`, Past: rangeOf };
+      const chip = (p) => `<button type="button" data-program="${p.id}" aria-pressed="${p.id === now.id}"><b>${esc(p.name)}</b> \u00b7 ${statusOf(p)} \u00b7 ${about[statusOf(p)](p)}</button>`;
+      const past = list.filter((p) => statusOf(p) === "Past").reverse();
+      const open = showPast || past.some((p) => p.id === now.id);
+      $("programList").innerHTML = `<div role="group" aria-label="Programs">${list.filter((p) => statusOf(p) !== "Past").map(chip).join("")}${past.length ? `<button class="link" type="button" data-past aria-expanded="${open}">${icon("chevron")}Past programs (${past.length})</button>` : ""}</div>${open && past.length ? `<div role="group" aria-label="Past programs">${past.map(chip).join("")}</div>` : ""}`;
     };
 
     // The top of the page: a client's program card, or what the program being built adds up to.
     const renderCard = (p) => {
       if (fixed) {
         $("planTitle").textContent = p.name;
-        $("planAbout").innerHTML = `<p>${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p>`;
+        const status = statusOf(p);
+        $("planAbout").innerHTML = `<p>${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p>${status === "Past" ? '<p class="hint">Read-only. Its days and results stay as they were.</p>' : ""}`;
+        $("editDetails").hidden = status === "Past";
+        $("removeProgram").hidden = status !== "Upcoming" || getPrograms(client).length < 2;
+        $("duplicateProgram").hidden = status !== "Past";
+        $("planner").classList.toggle("locked", status === "Past");
+        drawList(p);
       }
-      const counts = Array.from({ length: p.weeks }, (_, w) => p.days.slice(w * 7, w * 7 + 7).reduce((sum, d) => sum + (d?.sessions.length ?? 0), 0));
+      const counts = Array.from({ length: weeksIn(p) }, (_, w) => p.days.slice(w * 7, w * 7 + 7).reduce((sum, d) => sum + (d?.sessions.length ?? 0), 0));
       const [low, high] = [Math.min(...counts), Math.max(...counts)];
       const unplanned = p.days.filter((d) => !d).length;
       $("summary").innerHTML = !fixed && unplanned === p.days.length ? '<span class="hint">Drag items onto the days, or select a day to write your own.</span>' : [
@@ -2442,11 +2540,11 @@
       if (!fixed) return;
       const avg = averageScores(pastScores(client, p));
       $("averages").innerHTML = avg.overall === null ? '<span class="hint">Averages show up after the first day.</span>'
-        : `<span class="averages-label">Average so far</span>${PILLARS.map((x) => pillarBar(x, avg[x[0]], true)).join("")}`;
+        : `<span class="averages-label">${locked() ? "Average" : "Average so far"}</span>${PILLARS.map((x) => pillarBar(x, avg[x[0]], true)).join("")}`;
     };
 
     // How many finished weeks come before the two most recent ones.
-    const earlierWeeks = (p) => Math.max(0, Array.from({ length: p.weeks }, (_, w) => w).filter((w) => isPast(p, w * 7 + 6)).length - 2);
+    const earlierWeeks = (p) => (locked() ? 0 : Math.max(0, Array.from({ length: p.weeks }, (_, w) => w).filter((w) => isPast(p, w * 7 + 6)).length - 2));
 
     const weekHtml = (p, w) => {
       const open = !closed.has(w);
@@ -2559,7 +2657,7 @@
       renderCard(p);
       const earlier = earlierWeeks(p);
       weeksBox.innerHTML = (earlier ? `<button class="link earlier" type="button" data-earlier aria-expanded="${showEarlier}">${showEarlier ? "Hide" : "Show"} earlier weeks</button>` : "")
-        + Array.from({ length: p.weeks }, (_, w) => {
+        + Array.from({ length: weeksIn(p) }, (_, w) => {
         // The week being edited is never hidden.
         if (w < earlier && !showEarlier && !(openDay !== null && Math.floor(openDay / 7) === w)) return "";
         return weekHtml(p, w);
@@ -2579,9 +2677,9 @@
       openDay = null;
       editPast = false;
       showEarlier = false;
-      const weeks = Array.from({ length: p.weeks }, (_, w) => w);
+      const weeks = Array.from({ length: weeksIn(p) }, (_, w) => w);
       const first = weeks.find((w) => isCurrent(p, w)) ?? (!p.start || p.start > today() ? 0 : null);
-      closed = new Set(weeks.filter((w) => w !== first));
+      closed = new Set(locked() ? [] : weeks.filter((w) => w !== first)); // a past program shows all its results
     };
 
     /* ----- Day editor ----- */
@@ -2589,14 +2687,14 @@
     const editorHtml = (p, i, day = p.days[i]) => {
       const date = dateIn(p, i);
       const past = isPast(p, i);
-      const review = past && !editPast && day;
+      const review = locked() || (past && !editPast && day);
       const button = (act, label) => `<button class="link" type="button" data-do="${act}">${esc(label)}</button>`;
       return `<section class="editor" id="dayEditor" data-i="${i}" data-rest="${!!day?.rest}" tabindex="-1" aria-label="${dayName(p, i, SHORT_DAY)}">
         <header><h3>${dayName(p, i, LONG_DAY)}</h3>
           <div class="editor-actions">
-            ${review ? button("edit", "Edit prescribed") : past && day ? button("review", "Show results") : ""}
+            ${locked() ? "" : `${review ? button("edit", "Edit prescribed") : past && day ? button("review", "Show results") : ""}
             ${day ? button("copy", "Copy day") : ""}${clipboard ? button("paste", `Paste ${clipboard.name}`) : ""}
-            ${day?.rest ? button("unrest", "Remove rest day") : button("rest", "Mark as rest day")}${day ? button("clear", "Clear day") : ""}
+            ${day?.rest ? button("unrest", "Remove rest day") : button("rest", "Mark as rest day")}${day ? button("clear", "Clear day") : ""}`}
             <button class="icon-btn" type="button" data-do="close" aria-label="Close day editor">${icon("close")}</button>
           </div></header>
         ${review ? reviewHtml(p, day, date) : `${formHtml(day)}
@@ -2622,11 +2720,12 @@
 
     const reviewHtml = (p, day, date) => {
       const score = scoreDay(client, date, p);
+      if (!day) return '<p class="hint">Nothing was planned.</p>';
       if (!score) return '<p class="hint">No results for this day. It was planned after the date had passed.</p>';
       const mood = moodOn(client, date, score);
       const note = noteOn(client, date, score);
       return `<div class="feedback"><strong class="overall">${score.overall ?? 0}%</strong><span class="mood-cell">${face(mood)}${mood.label}</span><p>${note ? `"${esc(note)}"` : '<span class="hint">No note from the client.</span>'}</p></div>
-        ${resultsHtml(client, day, date, score, (pillar) => copyIcon({ training: "sessions", nutrition: "meals", tasks: "tasks" }[pillar]))}`;
+        ${resultsHtml(client, day, date, score, locked() ? undefined : (pillar) => copyIcon({ training: "sessions", nutrition: "meals", tasks: "tasks" }[pillar]))}`;
     };
 
     /* The form is the draft. Nothing reaches the program until Save. */
@@ -2779,21 +2878,6 @@
       focusDay(i);
       $("dayEditor").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     };
-    // Opens today, with its week at the top of the screen. Before the program starts that is its first day; once it has ended, just the last week.
-    const openToday = () => {
-      const p = program();
-      const ended = isPast(p, p.days.length - 1);
-      const i = ended ? p.days.length - 1 : daysBetween(p.start, today() < dayOne(p) ? dayOne(p) : today());
-      const w = Math.floor(i / 7);
-      closed.delete(w);
-      openDay = ended ? null : i;
-      editPast = false;
-      render();
-      (ended ? weekAt(w).querySelector(".week-toggle") : $("dayEditor")).focus({ preventScroll: true });
-      // On a phone the days stack above the editor, so the editor itself goes to the top there.
-      const far = !ended && $("dayEditor").getBoundingClientRect().top - weekAt(w).getBoundingClientRect().top > innerHeight / 2;
-      (far ? $("dayEditor") : weekAt(w)).scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
-    };
     const closeEditor = () => guard(() => { const i = openDay; showDay(null); focusDay(i); });
 
     const editorAction = (act) => {
@@ -2833,18 +2917,21 @@
       let replace = false;
       const cellOf = (i) => {
         const full = has(p.days[i]);
-        return `<button type="button" data-pick-day="${i}" aria-pressed="false"${i === from ? " disabled" : ""} class="${isPast(p, i) ? "past" : ""}${dateIn(p, i) === today() ? " now" : ""}" aria-label="${dayName(p, i, SHORT_DAY)}${i === from ? ", the day you're copying" : full ? `, has ${name}` : ""}">${p.start ? toDate(dateIn(p, i)).getDate() : weekday(i, "narrow")}${full ? "<i></i>" : ""}</button>`;
+        return `<button type="button" data-pick-day="${i}" aria-pressed="false"${i === from || (p.start && dateIn(p, i) > endOf(p)) ? " disabled" : ""} class="${isPast(p, i) ? "past" : ""}${dateIn(p, i) === today() ? " now" : ""}" aria-label="${dayName(p, i, SHORT_DAY)}${i === from ? ", the day you're copying" : full ? `, has ${name}` : ""}">${p.start ? toDate(dateIn(p, i)).getDate() : weekday(i, "narrow")}${full ? "<i></i>" : ""}</button>`;
       };
       openSheet({
-        title: `Copy ${name}`, submit: "Copy", cancel: "Cancel",
+        title: `Copy ${name}`, submit: "Pick days", cancel: "Cancel",
         body: `<p><b>${esc(key === "sessions" ? source.map((w) => w.name).join(", ") : plural((source.items ?? source.tasks).length, key === "meals" ? "meal" : "task"))}</b> from ${dayName(p, from, LONG_DAY)}. Only the ${name} ${key === "sessions" ? "is" : "are"} copied. Everything else on those days stays.</p>
           <div class="pick-days p-${{ sessions: "training", meals: "nutrition", tasks: "tasks" }[key]}" role="group" aria-label="Days to copy to">
             <div class="pick-week" aria-hidden="true"><span></span>${Array.from({ length: 7 }, (_, d) => `<span>${weekday(d, "short")}</span>`).join("")}</div>
-            ${Array.from({ length: p.weeks }, (_, w) => `<div class="pick-week" data-pick-week="${w}"><span>Week ${w + 1}${p.start ? `<small>${shortDate(dateIn(p, w * 7))}</small>` : ""}</span>${Array.from({ length: 7 }, (_, d) => cellOf(w * 7 + d)).join("")}</div>`).join("")}</div>
+            ${Array.from({ length: weeksIn(p) }, (_, w) => `<div class="pick-week" data-pick-week="${w}"><span>Week ${w + 1}${p.start ? `<small>${shortDate(dateIn(p, w * 7))}</small>` : ""}</span>${Array.from({ length: 7 }, (_, d) => cellOf(w * 7 + d)).join("")}</div>`).join("")}</div>
           <p class="hint"><i class="has-dot"></i> already has ${key === "sessions" ? "a workout" : name}</p>
           <div><div class="segments" role="group" aria-label="What to do with ${name} already there"><button type="button" data-mode="add" aria-pressed="true">Add to</button><button type="button" data-mode="replace" aria-pressed="false">Replace</button></div><p class="hint" data-says role="status"></p></div>`,
         setup: (form) => {
+          const button = form.querySelector('[type="submit"]');
           const say = () => {
+            button.disabled = !chosen.size;
+            button.textContent = chosen.size ? `${replace ? "Replace on" : "Copy to"} ${plural(chosen.size, "day")}` : "Pick days";
             const full = [...chosen].filter((i) => has(p.days[i])).length;
             form.querySelector("[data-says]").textContent = `${chosen.size ? `${plural(chosen.size, "day")} picked. ` : "Pick one or more days. "}${replace ? `Replaces the ${name} there${full ? `, on ${plural(full, "day")}` : ""}.` : joins}`;
           };
@@ -2873,14 +2960,19 @@
           });
         },
         onSubmit: () => {
-          if (!chosen.size) return "Pick at least one day.";
-          const ok = commit((next) => chosen.forEach((i) => {
+          const days = [...chosen].sort((a, b) => a - b);
+          // Weekdays are enough within one week. Across weeks they need more, and a long list is just counted.
+          const sameWeek = Math.floor(days[0] / 7) === Math.floor(days.at(-1) / 7);
+          const where = sameWeek ? days.map((i) => weekday(i, "short")).join(", ") : days.length > 4 ? plural(days.length, "day") : days.map((i) => dayName(p, i, SHORT_DAY).replace(",", "")).join(", ");
+          const steps = undoStack.length;
+          const ok = commit((next) => days.forEach((i) => {
             const day = next.days[i] ?? emptyDay();
             day[key] = !replace && has(day) ? join(day[key], clone(source)) : clone(source);
             if (key === "sessions") day.rest = false;
             next.days[i] = day;
-          }), `${title} copied to ${chosen.size === 1 ? dayName(p, [...chosen][0], SHORT_DAY) : plural(chosen.size, "day")}`);
+          }), `${replace ? "Replaced on" : "Copied to"} ${where}`);
           if (!ok) return FULL;
+          if (undoStack.length === steps) toast(`Nothing to change. ${days.length === 1 ? "That day" : "Those days"} already had ${key === "sessions" ? "this workout" : `these ${name}`}.`);
         }
       });
     }
@@ -2899,18 +2991,17 @@
       e.target.parentElement.querySelector("[data-skips]").textContent = skip ? `Weeks run Monday to Sunday, so week 1 starts on ${weekday(skip, "long")} and skips ${skip === 1 ? "Monday" : `Monday to ${weekday(skip - 1, "long")}`}.` : "";
     });
 
-    let openDetails = null;
+    let actions = {}; // what the buttons in the profile header need
     if (fixed) wireClientProgram();
     else wireBuild();
 
     function wireClientProgram() {
-      // closedPanel: runs when the panel closes, however that happens.
-      openDetails = (closedPanel) => guard(() => {
-        const { name: oldName, weeks: oldWeeks, days, ...old } = program();
+      $("editDetails").addEventListener("click", () => guard(() => {
+        const old = program();
+        const { id, name: oldName, weeks: oldWeeks, days } = old;
         const oldStart = dayOne(old);
         openSheet({
           title: "Program details", submit: "Save details", small: true,
-          setup: (form) => { if (closedPanel) form.closest("dialog").addEventListener("close", closedPanel); },
           body: `${nameField("edName", oldName, "Program name")}${startField("edStart", oldStart)}
             <div class="field"><label for="edWeeks">Length</label><select id="edWeeks">${weekOptions(oldWeeks)}</select></div>`,
           onSubmit: () => {
@@ -2922,34 +3013,52 @@
             const from = $("edStart").value;
             const moved = from !== oldStart;
             const lost = days.slice(weeks * 7).filter(Boolean).length;
+            // It can't run into another program, but the one before it may end earlier or later when this one hasn't started.
+            const others = getPrograms(client).filter((p) => p.id !== id);
+            const start = moved ? addDays(old.start, daysBetween(oldStart, from)) : old.start;
+            const until = !moved && old.end ? endOf({ ...old, weeks }) : addDays(start, weeks * 7 - 1);
+            const before = others.findLast((p) => dayOne(p) < from);
+            const clash = others.find((p) => dayOne(p) >= from && dayOne(p) <= until) ?? (before && endOf(before) >= from && (from <= today() || statusOf(before) === "Past") ? before : null);
+            if (clash) return invalid(moved ? $("edStart") : $("edWeeks"), `That overlaps ${clash.name}, ${rangeOf(clash)}.`);
+            const refit = before && moved && (endOf(before) >= from || (oldStart > today() && before.end === addDays(oldStart, -1))) ? endBefore(before, from) : null;
             if (moved || lost) freezeWeek(client);
             for (let w = oldWeeks; w < weeks; w++) closed.add(w); // added weeks start folded
+            viewed = id; // stays on the page, also when its new dates make it an upcoming one
             const saved = commit((p) => {
               p.name = name;
               if (moved) { // everything shifts by the same number of days
                 p.start = addDays(p.start, daysBetween(oldStart, from));
                 if (p.first) p.first = from;
+                delete p.end;
               }
               if (weeks !== oldWeeks) {
                 p.weeks = weeks;
                 p.days = Array.from({ length: weeks * 7 }, (_, i) => p.days[i] ?? null);
               }
-            }, lost ? `Shortened to ${plural(weeks, "week")}. ${plural(lost, "planned day")} removed` : "Details saved");
-            if (!saved) return FULL;
+            }, lost ? `Shortened to ${plural(weeks, "week")}. ${plural(lost, "planned day")} removed` : refit ? `Details saved. ${before.name} now ends on ${shortDate(endOf(refit))}` : "Details saved");
+            if (!saved || (refit && !savePrograms(client, getPrograms(client).map((p) => (p.id === refit.id ? refit : p))))) return FULL;
             if (moved) { resetView(); render(); }
           }
         });
-      });
-      $("editDetails").addEventListener("click", () => openDetails());
+      }));
 
-      $("newProgram").addEventListener("click", () => guard(() => {
-        const starters = getStarters();
+      // Swaps the whole list, for changes that involve more than the program on the page.
+      const changeList = (next, show, message) => {
+        const step = { list: getPrograms(client), viewed };
+        if (!next()) return FULL;
+        undoStack.push(step);
+        view(show());
+        toast(message, undo);
+      };
+      // from: a program to copy, or nothing to pick one in the form. created: runs once it is made.
+      const newProgram = (from, created) => guard(() => {
+        const starters = [...(from ? [{ ...from, id: "copy" }] : []), ...getStarters()];
+        const last = getPrograms(client).at(-1);
         openSheet({
-          title: `New program for ${firstName(client)}`, submit: "Create program",
-          body: `<p class="hint">This replaces ${esc(program().name)}, ${esc(firstName(client))}'s current program.</p>
-            <div class="field"><label for="npFrom">Start from</label><select id="npFrom"><option value="">Blank program</option>${starters.map((s) => `<option value="${s.id}">${esc(s.name)} (${plural(s.weeks, "week")})</option>`).join("")}</select></div>
-            ${nameField("npName")}
-            <div class="two"><div class="field"><label for="npWeeks">Length</label><select id="npWeeks">${weekOptions()}</select></div>${startField("npStart")}</div>`,
+          title: from ? `Duplicate ${from.name}` : `New program for ${firstName(client)}`, submit: "Create program",
+          body: `<div class="field"><label for="npFrom">Start from</label><select id="npFrom"><option value="">Blank program</option>${starters.map((s) => `<option value="${s.id}"${s.id === "copy" ? " selected" : ""}>${esc(s.name)} (${plural(s.weeks, "week")})</option>`).join("")}</select></div>
+            ${nameField("npName", from?.name)}
+            <div class="two"><div class="field"><label for="npWeeks">Length</label><select id="npWeeks">${weekOptions(from?.weeks)}</select></div>${startField("npStart", statusOf(last) === "Upcoming" ? addDays(mondayOf(endOf(last)), 7) : undefined)}</div>`,
           setup: () => {
             watchStart("npStart");
             $("npFrom").addEventListener("change", (e) => {
@@ -2963,32 +3072,63 @@
             if (!name) return invalid($("npName"), "Name the program.");
             const wrong = badDate($("npStart"));
             if (wrong) return wrong;
-            const from = $("npStart").value;
+            const start = $("npStart").value;
             const template = find(starters, $("npFrom").value);
-            const old = program();
-            const steps = undoStack.length;
-            freezeWeek(client);
-            const plan = onCalendar({ weeks, days: template ? fitDays(template.days, weeks) : Array(weeks * 7).fill(null) }, from);
-            if (!commit((p) => Object.assign(p, { name, ...plan, since: today() }), `${name} created for ${firstName(client)}`)) return FULL;
-            if (undoStack.length > steps) undoStack.at(-1).kept = keepOld(client, old, from);
-            resetView();
-            render();
+            const plan = { name, weeks, days: template ? fitDays(template.days, weeks) : Array(weeks * 7).fill(null) };
+            let id;
+            return askToFit(client, name, weeks, $("npStart"), () => {
+              const problem = changeList(() => (id = addProgram(client, plan, start)), () => id, `${name} created for ${firstName(client)}`);
+              if (!problem) created?.();
+              return problem;
+            });
           }
         });
+      });
+      $("duplicateProgram").addEventListener("click", () => newProgram(program()));
+      // Only a program that hasn't started can go, so there are never results to lose.
+      $("removeProgram").addEventListener("click", () => guard(() => {
+        const gone = program();
+        const rest = getPrograms(client).filter((p) => p.id !== gone.id);
+        const before = rest.findLast((p) => dayOne(p) < dayOne(gone));
+        const longer = before?.end === addDays(dayOne(gone), -1) && statusOf(before) !== "Past" ? endBefore(before, rest.find((p) => dayOne(p) > dayOne(gone)) && dayOne(rest.find((p) => dayOne(p) > dayOne(gone)))) : null;
+        changeList(() => savePrograms(client, rest.map((p) => (p.id === longer?.id ? longer : p))), () => null, `${gone.name} removed.${longer ? ` ${longer.name} runs to ${shortDate(endOf(longer))} again.` : ""}`);
+        $("programList").querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
       }));
+      const view = (id) => {
+        viewed = id;
+        setBrush(null);
+        resetView();
+        render();
+      };
+      $("programList").addEventListener("click", (e) => {
+        const { program: id } = e.target.closest("[data-program]")?.dataset ?? {};
+        if (id) return guard(() => { view(id); $("programList").querySelector(`[data-program="${id}"]`).focus({ preventScroll: true }); });
+        if (!e.target.closest("[data-past]")) return;
+        const past = getPrograms(client).filter((p) => statusOf(p) === "Past");
+        const inside = locked() && past.length < getPrograms(client).length;
+        const toggle = () => {
+          showPast = inside ? false : !showPast;
+          if (inside) view(null); // folding the list away also leaves the past program that was open
+          else drawList(program());
+          $("programList").querySelector("[data-past]").focus({ preventScroll: true });
+        };
+        guard(toggle);
+      });
 
-      $("saveTemplate").addEventListener("click", () => guard(() => openSheet({
+      // shown: the program to save, or nothing for the one on the page.
+      const saveTemplate = (shown) => guard(() => openSheet({
         title: "Save as template", submit: "Save template", small: true,
-        body: `<p class="hint">Saves a copy without the client or dates, to assign to others or pick in an invite.</p>${nameField("stName", program().name)}`,
+        body: `<p class="hint">Saves a copy without the client or dates, to assign to others or pick in an invite.</p>${nameField("stName", (shown ?? program()).name)}`,
         onSubmit: () => {
           const name = $("stName").value.trim();
           if (!name) return invalid($("stName"), "Name the template.");
           if (templateNameTaken(name)) return invalid($("stName"), "Another template already has that name.");
-          const { weeks, days } = program();
+          const { weeks, days } = shown ?? program();
           if (!putTemplate({ id: newId(), name, weeks, days })) return FULL;
           toast(`${name} saved. Load it under Programming.`);
         }
-      })));
+      }));
+      actions = { newProgram, saveTemplate };
     }
 
     function wireBuild() {
@@ -3064,7 +3204,8 @@
             $("asKind").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { kind = b.dataset.kind; draw(); } });
             $("asClient").addEventListener("change", (e) => {
               const c = findClient(e.target.value);
-              $("asReplaces").textContent = c ? `This replaces ${getProgram(c).name}, ${firstName(c)}'s current program.` : "";
+              const now = c && getPrograms(c).findLast((p) => statusOf(p) !== "Past");
+              $("asReplaces").textContent = now ? `${firstName(c)} has ${now.name} until ${shortDate(endOf(now))}. If the dates overlap, you'll be asked first.` : "";
             });
             watchStart("asStart");
             draw();
@@ -3080,9 +3221,12 @@
               if (!addInvite(person)) return FULL;
               toast(`Invite for ${person.name} created with ${name}`);
             } else {
-              const takeBack = giveProgram(target, plan, from);
-              if (!takeBack) return FULL;
-              toast(`${name} assigned to ${firstName(target)}`, takeBack);
+              return askToFit(target, name, plan.weeks, $("asStart"), () => {
+                const before = getPrograms(target);
+                if (!addProgram(target, plan, from)) return FULL;
+                markKept();
+                toast(`${name} assigned to ${firstName(target)}`, () => savePrograms(target, before));
+              });
             }
             markKept();
           }
@@ -3243,7 +3387,7 @@
     });
     const COLUMN = { workouts: ".training", rest: ".training", meals: ".nutrition", tasks: ".col.tasks" };
     // Where a dragged item can go: any day, or its own column of the open day.
-    const dropAt = (e) => (dragging ? e.target.closest(".day") ?? e.target.closest(".form .col")?.closest(COLUMN[dragging.kind]) : null);
+    const dropAt = (e) => (dragging ? e.target.closest(".day:not(.after)") ?? e.target.closest(".form .col")?.closest(COLUMN[dragging.kind]) : null);
     const clearOver = () => weeksBox.querySelectorAll(".over").forEach((el) => el.classList.remove("over"));
     const endDrag = () => { dragging = null; delete weeksBox.dataset.dragging; clearOver(); };
     document.addEventListener("dragend", endDrag);
@@ -3328,7 +3472,7 @@
         return holdsEditor ? guard(toggle) : toggle();
       }
       const day = e.target.closest(".day");
-      if (!day) return;
+      if (!day || day.matches(".after")) return;
       const i = Number(day.dataset.i);
       if (e.target.closest('[data-act="copy"]')) copyDay(i);
       else if (brush) apply(i, brush);
@@ -3390,7 +3534,7 @@
     else start(find(getStarters(), new URLSearchParams(location.search).get("template")));
     renderLibrary();
     keepFresh(() => { render(); renderLibrary(); });
-    return { openToday, openDetails };
+    return actions;
   }
 
   /* ================= Invite ================= */

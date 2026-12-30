@@ -38,8 +38,11 @@
     </header>
 
     <main id="main" tabindex="-1">
-      <h1 id="greeting"></h1>
-      <p class="as-of"><strong id="asOfDate"></strong> · <span id="asOfTime"></span></p>
+      <div class="dash-head">
+        <div><h1 id="greeting"></h1>
+        <p class="as-of"><strong id="asOfDate"></strong> · <span id="asOfTime"></span></p></div>
+        <button class="btn" id="addClient" type="button">Add client</button>
+      </div>
       <ul class="stats" id="stats" aria-label="At a glance">
         <li><button type="button" data-show="all"><strong id="statActive"></strong><span>Active clients</span></button></li>
         <li><div><strong id="statAverage"></strong><span>Avg completion this week</span></div></li>
@@ -58,7 +61,6 @@
               <button type="button" data-filter="at-risk" aria-pressed="false">At risk</button>
               <button type="button" data-filter="archived" aria-pressed="false">Archived</button>
             </div>
-            <button class="btn" id="addClient" type="button">Add client</button>
           </div>
         </div>
         <div class="roster">
