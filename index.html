@@ -18,7 +18,6 @@
       <nav aria-label="Main">
         <ul class="nav">
           <li><a href="index.html" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13a8 8 0 1 1 16 0c0 2-.6 3.700-1.600 5H5.600C4.600 16.700 4 15 4 13zM12 13l3.500-4"/></svg><span>Dashboard</span></a></li>
-          <li><a href="clients.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-4 2.500-6 6-6s6 2 6 6M16 5.500a3 3 0 0 1 0 5M18 14.500c2 .8 3 2.700 3 5.500"/></svg><span>Clients</span></a></li>
           <li><a href="programs.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span>Programming</span></a></li>
           <li><a href="messages.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4a2 2 0 0 1-2-2z"/></svg><span>Messages</span></a></li>
           <li><a href="invite.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h7M3 7l8.500 6L20 7M18 15v6M15 18h6"/></svg><span>Invite</span></a></li>
@@ -41,13 +40,12 @@
     <main id="main" tabindex="-1">
       <h1 id="greeting"></h1>
       <p class="as-of"><strong id="asOfDate"></strong> · <span id="asOfTime"></span></p>
-      <dl class="stats" id="stats"></dl>
-
-      <section id="attention" aria-labelledby="attentionTitle">
-        <h2 id="attentionTitle">Needs attention</h2>
-        <ul class="attention" id="attentionList"></ul>
-        <button class="link" id="attentionMore" type="button" aria-controls="attentionList" hidden></button>
-      </section>
+      <ul class="stats" id="stats" aria-label="At a glance">
+        <li><button type="button" data-show="all"><strong id="statActive"></strong><span>Active clients</span></button></li>
+        <li><div><strong id="statAverage"></strong><span>Avg completion this week</span></div></li>
+        <li><button class="risk" type="button" data-show="at-risk"><strong id="statRisk"></strong><span>At risk</span></button></li>
+        <li><a href="messages.html"><strong id="statWaiting"></strong><span>Check-ins waiting</span></a></li>
+      </ul>
 
       <section aria-labelledby="rosterTitle">
         <div class="section-head">
@@ -63,13 +61,12 @@
             <button class="btn" id="addClient" type="button">Add client</button>
           </div>
         </div>
-        <div class="roster brief">
-          <div class="roster-head" aria-hidden="true"><span>Client</span><span id="todayHead"></span><span id="weekHead"></span><span>Status</span></div>
+        <div class="roster">
+          <div class="roster-head" aria-hidden="true"><span>Client</span><span id="todayHead"></span><span id="weekHead"></span><span>Mood</span><span>Status</span><span>Last check-in</span><span>Next up</span><span></span></div>
           <ul id="roster"></ul>
         </div>
         <p class="hint">At risk means a 7-day average below 60%, counting today so far.</p>
       </section>
-
     </main>
   </div>
   <script src="js/main.js"></script>

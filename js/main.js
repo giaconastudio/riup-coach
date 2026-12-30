@@ -58,6 +58,8 @@
     grip: "M5 8h14M5 12h14M5 16h14",
     back: "M14 6l-6 6 6 6",
     chevron: "M6 9l6 6 6-6",
+    search: "M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0zM16 16l4.500 4.500",
+    star: "M12 4l2.500 5.200 5.700.7-4.200 3.900 1.100 5.700-5.100-2.800-5.100 2.800 1.100-5.700-4.200-3.900 5.700-.7z",
     more: "M5 12h.1M12 12h.1M19 12h.1"
   };
   const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
@@ -68,32 +70,84 @@
   const MACROS = [["protein", "Protein"], ["carbs", "Carbs"], ["fat", "Fat"]];
 
   // [exercise, sets, reps, weight in lb or null]
-  const workout = (id, name, rows) => ({ id, name, exercises: rows.map(([exercise, sets, reps, weight], i) => ({ id: `${id}-${i}`, exercise, sets, reps: String(reps), weight })) });
+  const workout = (id, name, tags, rows) => ({ id, name, tags, exercises: rows.map(([exercise, sets, reps, weight], i) => ({ id: `${id}-${i}`, exercise, sets, reps: String(reps), weight })) });
   // One [food, protein, carbs, fat] row each for breakfast, lunch, snack and dinner
-  const mealPlan = (id, name, rows) => ({ id, name, items: rows.map(([food, protein, carbs, fat], i) => ({ id: `${id}:${SLOTS[i][0]}`, label: SLOTS[i][1], food, protein, carbs, fat })) });
-  const taskList = (id, name, rows) => ({ id, name, tasks: rows.map((text, i) => ({ id: `${id}-${i}`, text })) });
+  const DAY_TAGS = SLOTS.map(([, label]) => label);
+  const mealPlan = (id, name, tags, rows) => ({ id, name, tags: [...DAY_TAGS, ...tags], items: rows.map(([food, protein, carbs, fat], i) => ({ id: `${id}:${SLOTS[i][0]}`, label: SLOTS[i][1], food, protein, carbs, fat })) });
+  const oneMeal = (id, name, tags, [food, protein, carbs, fat]) => ({ id, name, tags, items: [{ id: `${id}:0`, label: tags[0], food, protein, carbs, fat }] });
+  const taskList = (id, name, tags, rows) => ({ id, name, tags, tasks: rows.map((text, i) => ({ id: `${id}-${i}`, text })) });
 
   const SEED_LIBRARY = {
     workouts: [
-      workout("w-lower-a", "Lower Body A", [["Back squat", 4, 6, 155], ["Romanian deadlift", 3, 8, 135], ["Walking lunge", 3, 12, 25], ["Plank", 3, "45 sec", null]]),
-      workout("w-lower-b", "Lower Body B", [["Deadlift", 4, 5, 205], ["Leg press", 3, 10, 230], ["Hamstring curl", 3, 12, 70], ["Calf raise", 3, 15, 90]]),
-      workout("w-upper-push", "Upper Push", [["Bench press", 4, 8, 95], ["Dumbbell shoulder press", 3, 10, 30], ["Incline push-up", 3, 12, null], ["Triceps pushdown", 3, 12, 40]]),
-      workout("w-upper-pull", "Upper Pull", [["Lat pulldown", 4, 10, 100], ["Seated row", 3, 10, 90], ["Face pull", 3, 15, 30], ["Biceps curl", 3, 12, 20]]),
-      workout("w-full-a", "Full Body A", [["Goblet squat", 3, 10, 40], ["Push-up", 3, 8, null], ["One-arm row", 3, 10, 35]]),
-      workout("w-full-b", "Full Body B", [["Trap bar deadlift", 3, 8, 135], ["Overhead press", 3, 8, 55], ["Split squat", 3, 10, 20]]),
-      workout("w-easy-run", "Easy Run", [["Easy pace run", 1, "25 min", null], ["Walk to cool down", 1, "5 min", null]]),
-      workout("w-intervals", "Run Intervals", [["Warm-up jog", 1, "8 min", null], ["Fast run, walk back", 6, "400 m", null], ["Cool-down walk", 1, "5 min", null]])
+      workout("w-lower-a", "Lower Body A", ["Strength", "Lower"], [["Back squat", 4, 6, 155], ["Romanian deadlift", 3, 8, 135], ["Walking lunge", 3, 12, 25], ["Plank", 3, "45 sec", null]]),
+      workout("w-lower-b", "Lower Body B", ["Strength", "Lower"], [["Deadlift", 4, 5, 205], ["Leg press", 3, 10, 230], ["Hamstring curl", 3, 12, 70], ["Calf raise", 3, 15, 90]]),
+      workout("w-upper-push", "Upper Push", ["Strength", "Upper"], [["Bench press", 4, 8, 95], ["Dumbbell shoulder press", 3, 10, 30], ["Incline push-up", 3, 12, null], ["Triceps pushdown", 3, 12, 40]]),
+      workout("w-upper-pull", "Upper Pull", ["Hypertrophy", "Upper"], [["Lat pulldown", 4, 10, 100], ["Seated row", 3, 10, 90], ["Face pull", 3, 15, 30], ["Biceps curl", 3, 12, 20]]),
+      workout("w-full-a", "Full Body A", ["Strength", "Full body"], [["Goblet squat", 3, 10, 40], ["Push-up", 3, 8, null], ["One-arm row", 3, 10, 35]]),
+      workout("w-full-b", "Full Body B", ["Strength", "Full body"], [["Trap bar deadlift", 3, 8, 135], ["Overhead press", 3, 8, 55], ["Split squat", 3, 10, 20]]),
+      workout("w-easy-run", "Easy Run", ["Cardio", "Lower"], [["Easy pace run", 1, "25 min", null], ["Walk to cool down", 1, "5 min", null]]),
+      workout("w-intervals", "Run Intervals", ["Cardio", "Lower"], [["Warm-up jog", 1, "8 min", null], ["Fast run, walk back", 6, "400 m", null], ["Cool-down walk", 1, "5 min", null]])
     ],
     meals: [
-      mealPlan("m-training", "Training meals", [["Oats, whey, banana", 38, 72, 11], ["Chicken burrito bowl", 48, 78, 18], ["Greek yogurt and berries", 20, 24, 4], ["Salmon, rice, broccoli", 44, 62, 21]]),
-      mealPlan("m-lean", "Lean meals", [["Egg white omelet, toast", 34, 28, 9], ["Turkey salad wrap", 40, 38, 14], ["Cottage cheese, apple", 22, 26, 4], ["Chicken stir-fry", 46, 48, 14]]),
-      mealPlan("m-runner", "Runner meals", [["Bagel, peanut butter, honey", 18, 78, 16], ["Tuna pasta salad", 38, 74, 14], ["Banana and pretzels", 5, 52, 2], ["Lean beef, potatoes, greens", 42, 64, 18]])
+      mealPlan("m-training", "Training meals", ["High protein"], [["Oats, whey, banana", 38, 72, 11], ["Chicken burrito bowl", 48, 78, 18], ["Greek yogurt and berries", 20, 24, 4], ["Salmon, rice, broccoli", 44, 62, 21]]),
+      mealPlan("m-lean", "Lean meals", ["High protein"], [["Egg white omelet, toast", 34, 28, 9], ["Turkey salad wrap", 40, 38, 14], ["Cottage cheese, apple", 22, 26, 4], ["Chicken stir-fry", 46, 48, 14]]),
+      mealPlan("m-runner", "Runner meals", [], [["Bagel, peanut butter, honey", 18, 78, 16], ["Tuna pasta salad", 38, 74, 14], ["Banana and pretzels", 5, 52, 2], ["Lean beef, potatoes, greens", 42, 64, 18]])
     ],
     tasks: [
-      taskList("t-basics", "Daily basics", ["Walk 8,000 steps", "Drink 3 liters of water", "In bed by 10:30 pm"]),
-      taskList("t-recovery", "Recovery", ["20 minute easy walk", "15 minutes of mobility"]),
-      taskList("t-start", "Fresh start", ["Walk 5,000 steps", "Eat protein at breakfast"])
+      taskList("t-basics", "Daily basics", ["Habits"], ["Walk 8,000 steps", "Drink 3 liters of water", "In bed by 10:30 pm"]),
+      taskList("t-recovery", "Recovery", ["Recovery"], ["20 minute easy walk", "15 minutes of mobility"]),
+      taskList("t-start", "Fresh start", ["Habits"], ["Walk 5,000 steps", "Eat protein at breakfast"])
     ]
+  };
+
+  // More samples, enough to try search, filters and sorting on a full library.
+  const MORE_LIBRARY = {
+    workouts: [
+      workout("w-heavy-lower", "Heavy Squat Day", ["Strength", "Lower"], [["Back squat", 5, 3, 185], ["Front squat", 3, 5, 115], ["Hip thrust", 3, 8, 185], ["Back extension", 3, 12, null]]),
+      workout("w-heavy-press", "Heavy Press Day", ["Strength", "Upper"], [["Overhead press", 5, 5, 75], ["Close-grip bench press", 4, 6, 95], ["Pull-up", 4, 5, null], ["Farmer carry", 3, "40 m", 50]]),
+      workout("w-chest-tri", "Chest and Triceps", ["Hypertrophy", "Upper"], [["Incline dumbbell press", 4, 10, 40], ["Cable fly", 3, 15, 25], ["Dip", 3, 10, null], ["Overhead triceps extension", 3, 12, 35]]),
+      workout("w-back-bi", "Back and Biceps", ["Hypertrophy", "Upper"], [["Chest-supported row", 4, 10, 45], ["Straight-arm pulldown", 3, 15, 40], ["Hammer curl", 3, 12, 25], ["Cable curl", 3, 15, 30]]),
+      workout("w-shoulders", "Shoulder Builder", ["Hypertrophy", "Upper"], [["Arnold press", 4, 10, 30], ["Lateral raise", 4, 15, 12], ["Rear delt fly", 3, 15, 12], ["Shrug", 3, 12, 60]]),
+      workout("w-glutes", "Glute Focus", ["Hypertrophy", "Lower"], [["Hip thrust", 4, 10, 155], ["Bulgarian split squat", 3, 10, 25], ["Cable kickback", 3, 15, 20], ["Banded side walk", 3, 20, null]]),
+      workout("w-dumbbell-full", "Dumbbell Only", ["Hypertrophy", "Full body"], [["Dumbbell squat", 3, 12, 40], ["Dumbbell floor press", 3, 12, 35], ["Dumbbell row", 3, 12, 40], ["Dead bug", 3, 10, null]]),
+      workout("w-kettlebell", "Kettlebell Circuit", ["Cardio", "Full body"], [["Kettlebell swing", 5, 15, 35], ["Goblet squat", 5, 10, 35], ["Mountain climber", 5, "30 sec", null]]),
+      workout("w-bike", "Bike Intervals", ["Cardio", "Lower"], [["Easy spin", 1, "8 min", null], ["Hard bike sprint", 8, "30 sec", null], ["Easy spin to cool down", 1, "6 min", null]]),
+      workout("w-row-erg", "Rowing Steady State", ["Cardio", "Full body"], [["Row at easy pace", 3, "8 min", null], ["Plank", 3, "40 sec", null]]),
+      workout("w-hips", "Hip and Ankle Reset", ["Mobility", "Lower"], [["90/90 hip switch", 2, 10, null], ["Couch stretch", 2, "60 sec", null], ["Ankle rock", 2, 12, null]]),
+      workout("w-tspine", "Shoulder Mobility", ["Mobility", "Upper"], [["Thoracic rotation", 2, 10, null], ["Wall slide", 2, 12, null], ["Band pull-apart", 3, 15, null]]),
+      workout("w-flow", "Morning Flow", ["Mobility", "Full body"], [["Cat-cow", 2, 10, null], ["World's greatest stretch", 2, 6, null], ["Downward dog to lunge", 2, 8, null]])
+    ],
+    meals: [
+      oneMeal("m-oats", "Protein Overnight Oats", ["Breakfast", "High protein"], ["Oats, whey, chia, blueberries", 36, 58, 12]),
+      oneMeal("m-eggs", "Egg and Avocado Toast", ["Breakfast"], ["Two eggs, avocado, sourdough", 21, 34, 22]),
+      oneMeal("m-smoothie", "Green Smoothie", ["Breakfast"], ["Spinach, banana, mango, almond milk", 6, 48, 5]),
+      oneMeal("m-chicken-bowl", "Chicken Rice Bowl", ["Lunch", "High protein"], ["Chicken breast, jasmine rice, peppers", 46, 62, 12]),
+      oneMeal("m-lentil", "Lentil Soup and Bread", ["Lunch"], ["Lentil soup, whole grain bread", 22, 60, 9]),
+      oneMeal("m-tuna", "Tuna and White Bean Salad", ["Lunch", "High protein"], ["Tuna, white beans, arugula, olive oil", 39, 32, 15]),
+      oneMeal("m-steak", "Steak and Sweet Potato", ["Dinner", "High protein"], ["Sirloin, sweet potato, asparagus", 45, 46, 19]),
+      oneMeal("m-tofu", "Tofu Noodle Stir-fry", ["Dinner"], ["Tofu, rice noodles, bok choy, peanut sauce", 27, 64, 20]),
+      oneMeal("m-shrimp", "Shrimp Tacos", ["Dinner", "High protein"], ["Shrimp, corn tortillas, slaw, lime crema", 36, 44, 14]),
+      oneMeal("m-yogurt", "Yogurt and Granola", ["Snack"], ["Greek yogurt, granola, honey", 18, 36, 7]),
+      oneMeal("m-shake", "Post-workout Shake", ["Snack", "High protein"], ["Whey, milk, banana", 34, 40, 6]),
+      oneMeal("m-hummus", "Hummus and Veggies", ["Snack"], ["Hummus, carrots, cucumber, pita", 9, 32, 12])
+    ],
+    tasks: [
+      taskList("t-steps", "10K Steps", ["Habits"], ["Walk 10,000 steps"]),
+      taskList("t-water", "Hydration", ["Habits"], ["Drink a glass of water on waking", "Refill the bottle at lunch", "Drink 3 liters in total"]),
+      taskList("t-food", "Food Log", ["Habits"], ["Log every meal", "Take a photo of dinner"]),
+      taskList("t-sleep", "Better Sleep", ["Recovery", "Habits"], ["No caffeine after 2 pm", "Screens off 30 minutes before bed", "Sleep 8 hours"]),
+      taskList("t-foam", "Foam Roll", ["Recovery"], ["Foam roll quads and glutes, 5 minutes", "Foam roll upper back, 5 minutes"]),
+      taskList("t-breath", "Breathing Reset", ["Recovery"], ["Box breathing, 5 minutes", "Write down one good thing from today"]),
+      taskList("t-weigh", "Morning Weigh-in", ["Check-in"], ["Weigh in before breakfast"]),
+      taskList("t-photos", "Progress Photos", ["Check-in"], ["Take front, side and back photos", "Measure waist and hips"]),
+      taskList("t-review", "Weekly Review", ["Check-in"], ["Rate energy, sleep and stress from 1 to 10", "Send your coach one win and one struggle"])
+    ]
+  };
+  // How often and how many days ago each sample was used, until a coach's own use is recorded.
+  const SAMPLE_USE = {
+    "w-lower-a": [24, 1], "w-upper-push": [22, 2], "w-upper-pull": [19, 3], "w-lower-b": [17, 4], "w-full-a": [15, 6], "w-full-b": [12, 7], "w-easy-run": [14, 0], "w-intervals": [8, 5], "w-glutes": [6, 2], "w-kettlebell": [5, 9], "w-flow": [9, 1], "w-chest-tri": [3, 14],
+    "m-training": [26, 1], "m-lean": [31, 0], "m-runner": [11, 5], "m-oats": [9, 2], "m-chicken-bowl": [7, 1], "m-shake": [12, 3], "m-steak": [4, 8],
+    "t-basics": [34, 0], "t-recovery": [18, 2], "t-start": [6, 12], "t-weigh": [13, 1], "t-sleep": [7, 4], "t-review": [10, 3]
   };
 
   const find = (list, id) => list.find((item) => item.id === id) ?? null;
@@ -183,7 +237,7 @@
 
   /* ================= Storage ================= */
 
-  const KEYS = { programs: "riup.programs", library: "riup.library", starters: "riup.starters", log: "riup.log", moods: "riup.moods", messages: "riup.messages", invites: "riup.invites", history: "riup.inviteHistory", read: "riup.read", frozen: "riup.scores", archived: "riup.archived", deleted: "riup.deleted", past: "riup.pastPrograms" };
+  const KEYS = { programs: "riup.programs", library: "riup.library", starters: "riup.starters", log: "riup.log", moods: "riup.moods", messages: "riup.messages", invites: "riup.invites", history: "riup.inviteHistory", read: "riup.read", frozen: "riup.scores", archived: "riup.archived", deleted: "riup.deleted", favorites: "riup.favorites", use: "riup.use", tags: "riup.tags", past: "riup.pastPrograms" };
 
   const load = (key, fallback) => {
     try {
@@ -212,10 +266,29 @@
   });
   const updateDays = (program) => ({ ...program, days: program.days.map((d) => d && { ...d, meals: asMealList(d.meals) }) });
 
+  const ALL_SAMPLES = Object.fromEntries(Object.keys(SEED_LIBRARY).map((kind) => [kind, [...SEED_LIBRARY[kind], ...MORE_LIBRARY[kind]]]));
+  // Items saved before tags existed get them from their sample or, for meals, from what they contain.
+  const withTags = (kind, item) => (item.tags ? item : { ...item, tags: find(ALL_SAMPLES[kind], item.id)?.tags ?? (kind === "meals" ? DAY_TAGS.filter((label) => item.items.some((m) => m.label === label)) : []) });
+  // Tags a coach made, kept per tab: { workouts: ["Travel"], ... }. An item only ever shows tags that still exist.
+  const customTags = (kind) => load(KEYS.tags, {})[kind] ?? [];
+  const tagGroups = (kind) => [...find(KINDS, kind).filters, customTags(kind)];
+  const tagsOf = (kind) => tagGroups(kind).flat();
+  const cleanTag = (text) => text.trim().replace(/\s+/g, " ");
   const getLibrary = () => {
     const saved = load(KEYS.library, null);
-    return saved ? { ...saved, meals: saved.meals.map(asMealList) } : clone(SEED_LIBRARY);
+    if (!saved) return { version: 2, ...clone(ALL_SAMPLES) };
+    // A library saved before the extra samples were added gets them once; after that, deleted ones stay deleted.
+    const items = (kind) => [...saved[kind], ...(saved.version ? [] : clone(MORE_LIBRARY[kind]))];
+    const tagged = (kind, list) => {
+      const known = tagsOf(kind);
+      return list.map((t) => withTags(kind, t)).map((t) => ({ ...t, tags: t.tags.filter((tag) => known.includes(tag)) }));
+    };
+    return { version: 2, workouts: tagged("workouts", items("workouts")), meals: tagged("meals", items("meals").map(asMealList)), tasks: tagged("tasks", items("tasks")) };
   };
+  const getFavorites = () => load(KEYS.favorites, []);
+  // [times used, when it was last used]
+  const getUse = () => ({ ...Object.fromEntries(Object.entries(SAMPLE_USE).map(([id, [times, days]]) => [id, [times, Date.now() - (days + .2) * 864e5]])), ...load(KEYS.use, {}) });
+  const countUse = (id) => saveIn(KEYS.use, id, [(getUse()[id]?.[0] ?? 0) + 1, Date.now()]);
   // Program templates: the built-in ones, unless a coach edited or deleted them, then the coach's own.
   // Sample clients are always built from SEED_STARTERS, so editing a template never touches them.
   const getStarters = () => {
@@ -496,9 +569,10 @@
   function openSheet({ title, body, submit, cancel = "Cancel", small, danger, onSubmit, setup }) {
     const dialog = document.createElement("dialog");
     dialog.className = small ? "sheet small" : "sheet";
-    dialog.setAttribute("aria-labelledby", "sheetTitle");
+    const titleId = `sheetTitle${document.querySelectorAll("dialog.sheet").length}`; // one sheet can open over another
+    dialog.setAttribute("aria-labelledby", titleId);
     dialog.innerHTML = `<form novalidate>
-      <header><h2 id="sheetTitle">${esc(title)}</h2><button class="icon-btn" type="button" data-close aria-label="Close">${icon("close")}</button></header>
+      <header><h2 id="${titleId}">${esc(title)}</h2><button class="icon-btn" type="button" data-close aria-label="Close">${icon("close")}</button></header>
       <div class="sheet-body">${body}</div>
       <footer><p class="error" role="alert"></p><div class="actions"><button class="btn quiet" type="button" data-close>${esc(cancel)}</button><button class="btn${danger ? " final" : ""}" type="submit">${esc(submit)}</button></div></footer>
     </form>`;
@@ -706,7 +780,7 @@
     if (!validEmail(value)) return "Enter a full email address, like name@example.com.";
     if (getInvites().some((i) => sameEmail(i.email, value))) return "That email already has a pending invite.";
     const known = allClients().find((c) => sameEmail(c.email, value));
-    if (known) return isArchived(known) ? "That email belongs to an archived client. Restore them from the Clients page." : "That email belongs to a client you already coach.";
+    if (known) return isArchived(known) ? "That email belongs to an archived client. Restore them from the Archived filter on the dashboard." : "That email belongs to a client you already coach.";
     return "";
   };
   // Name and email in a form dialog.
@@ -720,8 +794,8 @@
   };
   const readPerson = () => ({ name: $("personName").value.trim(), email: $("personEmail").value.trim(), sentAt: Date.now() });
 
-  // The client table, on the Clients page with every column (full) and on the dashboard with the main ones. A row opens the profile.
-  function initRoster({ full, redrawn }) {
+  // The client table on the dashboard. A row, like its button, opens the profile. redrawn: runs with every active client after each redraw.
+  function initRoster(redrawn) {
     let filter = "all";
 
     const row = ({ client, week, avg, percent, status }) => {
@@ -731,11 +805,11 @@
         <div class="who">${avatar(client)}<div><a class="row-open" ${link}>${esc(client.name)}</a><small>${esc(programText(client))}</small></div></div>
         <div class="today-cell"><span class="cell-name">Today </span>${percent === null ? '<span class="hint">Nothing planned</span>' : `<b>${percent}%</b><span class="bar" aria-hidden="true"><i style="width:${percent}%"></i></span><span class="visually-hidden">done today</span>`}</div>
         <div class="week-cell"><span class="cell-name">Last 7 days </span>${sparkline(week)}<span>${avg === null ? "No data" : `${avg}%`}<span class="visually-hidden"> average</span></span></div>
-        ${full ? `<div class="mood-cell" title="${mood.label}"><b class="cell-name">Mood </b>${face(mood)}<span>${mood.label}</span></div>` : ""}
+        <div class="mood-cell" title="${mood.label}"><b class="cell-name">Mood </b>${face(mood)}<span>${mood.label}</span></div>
         ${isArchived(client) ? `<button class="outline" type="button" data-restore="${client.id}" aria-label="Restore ${esc(client.name)}">Restore</button>` : statusTag(status)}
-        ${full ? `<div class="seen-cell"><span class="cell-name">Last check-in </span>${ago(lastCheckIn(client))}</div>
+        <div class="seen-cell"><span class="cell-name">Last check-in </span>${ago(lastCheckIn(client))}</div>
         <div class="next-cell"><span class="cell-name">Next up </span>${nextHtml(client)}</div>
-        <a class="outline view" ${link} aria-label="View client ${esc(client.name)}">View<span class="view-more"> client</span></a>` : ""}
+        <a class="outline view" ${link} aria-label="View client ${esc(client.name)}">View client</a>
       </li>`;
     };
 
@@ -752,17 +826,19 @@
       const shown = pool.filter((r) => (filter === "all" || archived || r.status === filter) && r.client.name.toLowerCase().includes(query.toLowerCase()));
       const group = { all: "", "on-track": " in On track", "at-risk": " in At risk", archived: " in Archived" }[filter];
       $("roster").innerHTML = shown.map(row).join("") || `<li class="none-row">${query ? `No client matches "${esc(query)}"${group}.` : archived ? "No archived clients. Archive someone from the menu in their profile." : "No clients in this group right now."}</li>`;
-      redrawn?.(all);
+      redrawn(all);
     };
 
     $("rosterSearch").value = "";
     $("rosterSearch").addEventListener("input", render);
+    const setFilter = (next) => {
+      filter = next;
+      pressOnly($("filters"), $("filters").querySelector(`[data-filter="${next}"]`));
+      render();
+    };
     $("filters").addEventListener("click", (e) => {
       const button = e.target.closest("button");
-      if (!button) return;
-      filter = button.dataset.filter;
-      pressOnly($("filters"), button);
-      render();
+      if (button) setFilter(button.dataset.filter);
     });
     $("roster").addEventListener("click", (e) => {
       const restore = e.target.closest("[data-restore]");
@@ -776,81 +852,30 @@
     });
     render();
     keepFresh(render);
-    return render;
+    // Shows one whole group, so a leftover search can't hide part of it.
+    return { show: (group) => { $("rosterSearch").value = ""; setFilter(group); } };
   }
-
-  const initClients = () => initRoster({ full: true });
 
   function initDashboard() {
     const hour = new Date().getHours();
     $("greeting").textContent = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}, Coach Sam`;
 
-    // One line per client: why they need you, and the most useful thing to do about it.
-    const attentionRow = ({ client, avg, status, waiting }, endsIn) => {
-      const risk = status === "at-risk";
-      if (!risk && !waiting && endsIn === null) return "";
-      const wrote = getMessages(client).at(-1);
-      const why = [
-        risk && `<span class="risk">At risk, ${avg}% over 7 days</span>`,
-        waiting ? `Wrote ${ago(waiting.at).toLowerCase()}: "${esc(waiting.text)}"` : risk && wrote && `You wrote ${ago(wrote.at).toLowerCase()}`,
-        endsIn !== null && (endsIn < 0 ? "Program finished" : `Program ends ${endsIn === 0 ? "today" : `in ${plural(endsIn, "day")}`}`)
-      ].filter(Boolean).join(" · ");
-      const label = (text) => `aria-label="${text}, ${esc(client.name)}"`;
-      const action = waiting ? `<button class="link" type="button" data-write="reply" data-id="${client.id}" ${label("Reply")}>Reply</button>`
-        : risk ? `<button class="link" type="button" data-write="nudge" data-id="${client.id}" ${label("Nudge")}>Nudge</button>`
-        : `<a class="link" href="client.html?id=${client.id}&amp;tab=program" ${label("Plan next")}>Plan next</a>`;
-      return `<li>${avatar(client)}<a class="attention-name" href="client.html?id=${client.id}">${esc(client.name)}</a><p>${why}</p>${action}</li>`;
-    };
-
-    const TOP = 3;
-    let showAll = false;
     const redrawn = (all) => {
       // Say which day the numbers cover, and when they were last worked out.
       $("asOfDate").textContent = `Today, ${fmt(today(), { weekday: "long", month: "long", day: "numeric" })}`;
       $("asOfTime").textContent = `Updated ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
-      $("stats").innerHTML = [
-        ["Active clients", all.length],
-        ["Avg completion this week", `${average(all.map((r) => r.avg)) ?? 0}%`],
-        ["At risk", all.filter((r) => r.status === "at-risk").length],
-        ["Check-ins waiting", all.filter((r) => r.waiting).length]
-      ].map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("");
-      const urgency = (r) => (r.status === "at-risk" ? 2 : 0) + (r.waiting ? 1 : 0);
-      const rows = [...all].sort((a, b) => urgency(b) - urgency(a)).map((r) => {
-        const { start, weeks } = getProgram(r.client);
-        const left = daysBetween(today(), addDays(start, weeks * 7 - 1));
-        return attentionRow(r, left < 7 ? left : null);
-      }).filter(Boolean);
-      $("attentionMore").hidden = rows.length <= TOP;
-      $("attentionMore").textContent = showAll ? "Show less" : `See all (${rows.length})`;
-      $("attentionMore").setAttribute("aria-expanded", showAll);
-      $("attentionList").innerHTML = rows.slice(0, showAll ? rows.length : TOP).join("") || `<li class="all-clear">${all.length ? "Nobody needs you right now. Everyone is on track and answered." : "No active clients right now."}</li>`;
+      $("statActive").textContent = all.length;
+      $("statAverage").textContent = `${average(all.map((r) => r.avg)) ?? 0}%`;
+      $("statRisk").textContent = all.filter((r) => r.status === "at-risk").length;
+      $("statWaiting").textContent = all.filter((r) => r.waiting).length;
     };
-
-    const render = initRoster({ redrawn });
-
-    // Reply and Nudge send a message without leaving the page.
-    const write = (client, kind) => {
-      const name = firstName(client);
-      const waiting = waitingOn(client);
-      openSheet({
-        title: kind === "reply" ? `Reply to ${name}` : `Nudge ${name}`, submit: "Send", small: true,
-        body: `${kind === "reply" && waiting ? `<blockquote>${esc(waiting.text)}<small>${ago(waiting.at)}</small></blockquote>` : ""}
-          <div class="field"><label for="quickText">Message</label><textarea id="quickText" rows="4" maxlength="600">${kind === "nudge" ? `Hey ${esc(name)}, checking in. How is this week going? One small thing today still counts.` : ""}</textarea></div>`,
-        onSubmit: () => {
-          const text = $("quickText").value.trim();
-          if (!text) return invalid($("quickText"), "Write a message first.");
-          if (!sendMessage(client, text)) return "Couldn't save. This browser's storage is full or blocked.";
-          render();
-          showUnread();
-          toast(`Message to ${name} sent`);
-        }
-      });
-    };
-    $("main").addEventListener("click", (e) => {
-      const quick = e.target.closest("[data-write]");
-      if (quick) { const client = findClient(quick.dataset.id); return client ? write(client, quick.dataset.write) : render(); }
+    const { show } = initRoster(redrawn);
+    $("stats").addEventListener("click", (e) => {
+      const card = e.target.closest("[data-show]");
+      if (!card) return;
+      show(card.dataset.show);
+      $("rosterTitle").scrollIntoView({ block: "nearest" });
     });
-    $("attentionMore").addEventListener("click", () => { showAll = !showAll; render(); });
 
     $("addClient").addEventListener("click", () => openSheet({
       title: "Add client", submit: "Send invite", small: true,
@@ -891,7 +916,7 @@
     const asked = new URLSearchParams(location.search);
     const client = findClient(asked.get("id"));
     if (!client) {
-      $("main").innerHTML = '<h1>Client not found</h1><p class="hint">This client was deleted, or the link is wrong. <a href="clients.html">See all clients</a></p>';
+      $("main").innerHTML = '<h1>Client not found</h1><p class="hint">This client was deleted, or the link is wrong. <a href="index.html">Back to dashboard</a></p>';
       return;
     }
     document.title = `${client.name} | RIUP Coach`;
@@ -927,8 +952,12 @@
       const from = { month: addDays(today(), -27), program: dayOne(p), all: "" }[range];
       const points = weighIns(client, from);
       const values = points.map((x) => x.value);
-      const [low, high] = [Math.min(...values), Math.max(...values)];
-      trend(box, points, { name: "Weight", say: pounds, height: 210, ticks: points.length ? (low === high ? [low] : [low, high]).map((v) => [v, pounds(v)]) : [] });
+      // At least 5 lb of room above and below, on round numbers, so small changes look small.
+      const [low, high] = [Math.min(...values) - 5, Math.max(...values) + 5];
+      const step = [5, 10, 20, 50].find((n) => (Math.ceil(high / n) - Math.floor(low / n)) <= 5) ?? 100;
+      const ticks = [];
+      if (points.length) for (let v = Math.floor(low / step) * step; v < high + step; v += step) ticks.push([v, `${v} lb`]);
+      trend(box, points, { name: "Weight", say: pounds, height: 210, ticks });
       const change = points.length ? Math.round((values.at(-1) - values[0]) * 10) / 10 : 0;
       $("weightNow").innerHTML = points.length ? `<strong>${pounds(values.at(-1))}</strong> <span class="hint">${change === 0 ? "no change" : `${change < 0 ? "down" : "up"} ${Math.abs(change)} lb`} since <span class="when">${shortDate(points[0].date)}</span></span>` : "";
       $("ranges").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.range === range));
@@ -953,6 +982,9 @@
           <p id="weightNow"></p><div class="trend" id="weightChart"></div></section>
         <section><div class="section-head"><h2>Mood over time</h2></div><p class="hint">The last 4 weeks of check-ins</p><div class="trend" id="moodChart"></div></section>
       </div>`;
+      const weeks = $("tab-overview").querySelector(".week-chart ol");
+      const now = weeks.querySelector(".running");
+      if (now) weeks.scrollLeft = now.offsetLeft - weeks.clientWidth / 2; // only matters when the weeks don't all fit
       drawWeight();
       drawMood();
     };
@@ -966,7 +998,7 @@
       if (!bar) return;
       tip.textContent = bar.getAttribute("aria-label");
       const half = tip.offsetWidth / 2;
-      tip.style.left = `${Math.min(Math.max(bar.offsetLeft + bar.offsetWidth / 2, half), Math.max(chart.clientWidth - half, half))}px`;
+      tip.style.left = `${Math.min(Math.max(bar.offsetLeft - bar.parentElement.scrollLeft + bar.offsetWidth / 2, half), Math.max(chart.clientWidth - half, half))}px`;
     };
     ["pointerover", "pointerleave", "focusin", "focusout"].forEach((type) => $("tab-overview").addEventListener(type, weekTip));
     $("tab-overview").addEventListener("click", (e) => {
@@ -1059,12 +1091,12 @@
       const next = TABS[(to + TABS.length) % TABS.length][0];
       go(next, () => $(`for-${next}`).focus());
     });
-    wireMenu($("profileHead"), () => client, { archived: drawHead, deleted: () => { location.href = "clients.html"; } });
+    wireMenu($("profileHead"), () => client, { archived: drawHead, deleted: () => { location.href = "index.html"; } });
     window.addEventListener("resize", () => { if (tab === "overview") { drawWeight(); drawMood(); } });
 
     show(TABS.some(([id]) => id === asked.get("tab")) ? asked.get("tab") : "overview");
     keepFresh(() => {
-      if (!findClient(client.id)) { location.href = "clients.html"; return; } // deleted in another tab
+      if (!findClient(client.id)) { location.href = "index.html"; return; } // deleted in another tab
       if (tab !== "program") DRAW[tab](); // the calendar keeps itself up to date
       drawHead();
     });
@@ -1192,7 +1224,8 @@
   };
   // Column names sit once above each list. The stylesheet hides them while the list is empty.
   const HEADS = { exercises: ["Sets", "Reps", "Weight"], meals: MACROS.map(([, label]) => label) };
-  const rowList = (kind, items) => `<div class="row-table">${HEADS[kind] ? `<div class="col-heads ${kind}" aria-hidden="true">${HEADS[kind].map((label) => `<span>${label}</span>`).join("")}</div>` : ""}<ul class="rows" data-rows="${kind}">${items.map((x) => ROWS[kind].html(x)).join("")}</ul><button class="link add" type="button" data-add="${kind}">${ROWS[kind].add}</button></div>`;
+  // note: helper text, on the left of the Add link.
+  const rowList = (kind, items, note = "") => `<div class="row-table">${HEADS[kind] ? `<div class="col-heads ${kind}" aria-hidden="true">${HEADS[kind].map((label) => `<span>${label}</span>`).join("")}</div>` : ""}<ul class="rows" data-rows="${kind}">${items.map((x) => ROWS[kind].html(x)).join("")}</ul><div class="row-foot">${note}<button class="link add" type="button" data-add="${kind}">${ROWS[kind].add}</button></div></div>`;
 
   // Reads a list of rows. Rows with a mistake are left out and reported, unless flag is false.
   const readRows = (root, kind, flag = true) => {
@@ -1214,7 +1247,7 @@
     root.addEventListener("click", (e) => {
       const add = e.target.closest("[data-add]");
       if (add) {
-        const list = add.parentElement.querySelector(`[data-rows="${add.dataset.add}"]`);
+        const list = add.closest(".row-table").querySelector(`[data-rows="${add.dataset.add}"]`);
         list.insertAdjacentHTML("beforeend", ROWS[add.dataset.add].html());
         const input = list.lastElementChild.querySelector(add.dataset.add === "meals" ? '[data-f="food"]' : "input");
         input.focus();
@@ -1270,31 +1303,153 @@
 
   /* ================= Template library ================= */
 
+  // filters: groups of tags. Tags picked in one group widen the list, a second group narrows it.
   const KINDS = [
-    { id: "workouts", one: "workout", label: "Workouts", pillar: "training", symbol: "train" },
-    { id: "meals", one: "meal plan", label: "Meals", pillar: "nutrition", symbol: "eat" },
-    { id: "tasks", one: "task list", label: "Tasks", pillar: "tasks", symbol: "tasks" }
+    { id: "workouts", one: "workout", label: "Workouts", pillar: "training", symbol: "train", filters: [["Strength", "Hypertrophy", "Cardio", "Mobility"], ["Upper", "Lower", "Full body"]] },
+    { id: "meals", one: "meal plan", label: "Meals", pillar: "nutrition", symbol: "eat", filters: [["Breakfast", "Lunch", "Dinner", "Snack"], ["High protein"]] },
+    { id: "tasks", one: "task list", label: "Tasks", pillar: "tasks", symbol: "tasks", filters: [["Habits", "Recovery", "Check-in"]] }
   ];
 
-  const templateSummary = (kind, t) => {
-    if (kind === "workouts") return `${plural(t.exercises.length, "exercise")}: ${t.exercises.map((x) => x.exercise).join(", ")}`;
-    if (kind === "meals") return `${mealsLine(t.items)}, ${calories(mealTotals(t.items)).toLocaleString()} calories`;
-    return `${plural(t.tasks.length, "task")}: ${t.tasks.map((x) => x.text).join(", ")}`;
+  // One line about a library item, for example "4 exercises · Strength · Lower".
+  const metaOf = (kind, t) => {
+    if (kind === "workouts") return [plural(t.exercises.length, "exercise"), ...t.tags].join(" · ");
+    if (kind === "tasks") return [plural(t.tasks.length, "task"), ...t.tags].join(" · ");
+    const sum = mealTotals(t.items);
+    const allDay = DAY_TAGS.every((tag) => t.tags.includes(tag));
+    return [t.items.length > 1 ? plural(t.items.length, "meal") : `${calories(sum)} calories`, `${sum.protein} g protein`, ...(allDay ? ["Full day", ...t.tags.filter((tag) => !DAY_TAGS.includes(tag))] : t.tags)].join(" · ");
+  };
+  // Everything in an item that search looks through.
+  const searchText = (t) => [t.name, ...t.tags, ...(t.exercises ?? []).map((x) => x.exercise), ...(t.items ?? []).map((m) => `${m.label} ${m.food}`), ...(t.tasks ?? []).map((x) => x.text)].join(" ").toLowerCase();
+  const detailOf = (kind, t) => {
+    if (kind === "workouts") return `<ul>${t.exercises.map((x) => `<li><span>${esc(x.exercise)}</span><span>${esc(exerciseText(x))}</span></li>`).join("")}</ul>`;
+    if (kind === "tasks") return `<ul>${t.tasks.map((x) => `<li><span>${esc(x.text)}</span></li>`).join("")}</ul>`;
+    const sum = mealTotals(t.items);
+    return `<ul class="foods">${t.items.map((m) => `<li><b>${esc(mealTitle(m))}</b><small>${macroText(m)}</small></li>`).join("")}</ul>${t.items.length > 1 ? `<p class="hint">Total: ${calories(sum).toLocaleString()} calories, ${macroText(sum)}</p>` : ""}`;
   };
 
-  // Create, edit, duplicate and delete templates. changed() redraws whatever is showing them.
+  // The Tags field: chips for the tags an item has, and a box that finds an existing tag or creates one.
+  // New tags are only kept once the item is saved.
+  const tagField = '<div class="field tag-field"><label for="tagInput">Tags</label><div class="chips" data-chips></div><input id="tagInput" type="text" maxlength="24" autocomplete="off" placeholder="Add a tag" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="tagOptions"><ul class="menu" id="tagOptions" role="listbox" aria-label="Tags" popover="manual"></ul></div>';
+  function wireTags(form, kind, start) {
+    const input = $("tagInput");
+    const list = $("tagOptions");
+    const chips = form.querySelector("[data-chips]");
+    let tags = [...start];
+    let options = []; // what the open list offers
+    let active = -1;
+    const isOpen = () => list.matches(":popover-open");
+    const has = (tag) => tags.some((x) => sameName(x, tag));
+
+    const drawChips = () => { chips.innerHTML = tags.map((tag, i) => `<span class="chip">${esc(tag)}<button type="button" data-untag="${i}" aria-label="Remove tag ${esc(tag)}">${icon("close")}</button></span>`).join(""); };
+    const hide = () => {
+      if (isOpen()) list.hidePopover();
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    };
+    const mark = (i) => {
+      active = i;
+      [...list.children].forEach((el, n) => el.setAttribute("aria-selected", n === i));
+      if (i < 0) return input.removeAttribute("aria-activedescendant");
+      input.setAttribute("aria-activedescendant", `tagOption${i}`);
+      list.children[i].scrollIntoView({ block: "nearest" });
+    };
+    const show = () => {
+      const text = cleanTag(input.value);
+      const typed = text.toLowerCase();
+      const at = (tag) => tag.toLowerCase().indexOf(typed);
+      const known = tagsOf(kind);
+      options = known.filter((tag) => !has(tag) && at(tag) >= 0).sort((a, b) => (at(a) > 0) - (at(b) > 0)).map((tag) => ({ tag, label: tag }));
+      const taken = text && has(text);
+      if (text && !taken && !known.some((tag) => sameName(tag, text))) options.push({ tag: text, label: `Create tag: ${text}` });
+      if (!options.length && !taken) return hide();
+      list.innerHTML = options.map((o, i) => `<li id="tagOption${i}" role="option" data-option="${i}">${esc(o.label)}</li>`).join("") + (options.length ? "" : `<li class="hint" role="option" aria-disabled="true">${esc(text)} is already added</li>`);
+      if (!isOpen()) list.showPopover();
+      input.setAttribute("aria-expanded", "true");
+      const box = input.getBoundingClientRect();
+      const below = box.bottom + 4 + list.offsetHeight <= innerHeight;
+      list.style.width = `${box.width}px`;
+      list.style.left = `${box.left}px`;
+      list.style.top = `${below ? box.bottom + 4 : Math.max(8, box.top - 4 - list.offsetHeight)}px`;
+      mark(text && options.length ? 0 : -1);
+    };
+    const add = (tag) => {
+      if (!has(tag)) tags.push(tag);
+      input.value = "";
+      input.removeAttribute("aria-invalid");
+      form.querySelector("footer .error").textContent = "";
+      drawChips();
+      hide();
+    };
+
+    input.addEventListener("input", show);
+    input.addEventListener("click", () => { if (!isOpen()) show(); });
+    input.addEventListener("blur", hide);
+    form.querySelector(".sheet-body").addEventListener("scroll", hide);
+    input.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter") {
+        e.preventDefault(); // never saves the whole form from here
+        if (isOpen() && options[active]) add(options[active].tag);
+      } else if (e.key === "Escape" && isOpen()) {
+        e.preventDefault(); // closes the list, not the form
+        e.stopPropagation();
+        hide();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!isOpen()) show();
+        if (options.length && isOpen()) mark(e.key === "ArrowDown" ? (active + 1) % options.length : (active <= 0 ? options.length : active) - 1);
+      } else if (e.key === "Backspace" && !input.value && tags.length) {
+        tags.pop();
+        drawChips();
+        hide();
+      }
+    });
+    list.addEventListener("pointerdown", (e) => e.preventDefault()); // keeps the cursor in the box
+    list.addEventListener("mousedown", (e) => e.preventDefault());
+    list.addEventListener("click", (e) => {
+      const option = e.target.closest("[data-option]");
+      if (option) add(options[option.dataset.option].tag);
+    });
+    chips.addEventListener("click", (e) => {
+      const button = e.target.closest("[data-untag]");
+      if (!button) return;
+      tags.splice(button.dataset.untag, 1);
+      drawChips();
+      input.focus();
+    });
+    drawChips();
+
+    // The item's tags in the usual order, and which of them are new. Text left in the box counts if it names a tag.
+    return () => {
+      const known = tagsOf(kind);
+      const left = cleanTag(input.value);
+      const match = known.find((tag) => sameName(tag, left));
+      if (left && !match && !has(left)) return { error: invalid(input, `Pick or create the tag "${left}", or clear it.`) };
+      if (match) add(match);
+      const fresh = tags.filter((tag) => !known.some((x) => sameName(x, tag)));
+      return { tags: [...known.filter(has), ...fresh], fresh };
+    };
+  }
+
+  // Create, edit, duplicate and delete templates, and manage their tags. changed(kind, renamed) redraws whatever is showing them.
   function templateTools(changed) {
-    const store = (kind, change) => {
+    // Saves the library, and the custom tags when they change too. Either both are saved or neither.
+    const store = (kind, change, tags, renamed) => {
       const library = getLibrary();
+      const before = load(KEYS.tags, {});
       change(library[kind]);
-      const ok = save(KEYS.library, library);
-      changed();
+      let ok = !tags || save(KEYS.tags, { ...before, [kind]: tags });
+      if (ok && !save(KEYS.library, library)) {
+        ok = false;
+        if (tags) save(KEYS.tags, before);
+      }
+      changed(kind, ok && renamed);
       return ok;
     };
     const blank = [undefined];
 
-    const rowsForm = (kind, key, items, missing) => ({
-      html: rowList(kind, items),
+    const rowsForm = (kind, key, items, missing, note) => ({
+      html: rowList(kind, items, note),
       read: (form) => {
         const { items: rows, error } = readRows(form, kind);
         return error ? { error } : rows.length ? { [key]: rows } : { error: missing };
@@ -1302,15 +1457,14 @@
     });
     const FORMS = {
       workouts: (t) => {
-        const form = rowsForm("exercises", "exercises", t?.exercises ?? blank, "Add at least one exercise.");
-        return { ...form, html: `${form.html}<p class="hint">Reps can be a number, a range or a time, like 8, 8-10 or 45 sec. Leave weight blank for bodyweight.</p>` };
+        const note = '<p class="hint">Reps can be a number, a range or a time, like 8, 8-10 or 45 sec. Leave weight blank for bodyweight.</p>';
+        return rowsForm("exercises", "exercises", t?.exercises ?? blank, "Add at least one exercise.", note);
       },
       tasks: (t) => rowsForm("tasks", "tasks", t?.tasks ?? blank, "Add at least one task."),
       meals: (t) => {
-        const form = rowsForm("meals", "items", t?.items ?? [], "Fill in at least one meal.");
+        const form = rowsForm("meals", "items", t?.items ?? [], "Fill in at least one meal.", '<p class="hint" data-total></p>');
         return {
           ...form,
-          html: `${form.html}<p class="hint" data-total></p>`,
           setup: (el) => {
             // A new plan starts with the usual four meals, ready to fill in.
             if (!t) SLOTS.forEach(([, label]) => {
@@ -1328,28 +1482,35 @@
     };
 
     return {
-      edit(kind, template) {
+      // start: a name and tags to begin a new item with
+      edit(kind, template, start = {}) {
         const form = FORMS[kind](template);
-        const one = find(KINDS, kind).one;
+        const { one } = find(KINDS, kind);
+        let readTags;
         openSheet({
           title: `${template ? "Edit" : "New"} ${one}`, submit: template ? "Save changes" : `Create ${one}`,
-          body: `<div class="field"><label for="tplName">Name</label><input id="tplName" type="text" maxlength="40" autocomplete="off" value="${esc(template?.name ?? "")}"></div><div>${form.html}</div><p class="hint">Days already on a program keep the version they have.</p>`,
+          body: `<div class="field"><label for="tplName">Name</label><input id="tplName" type="text" maxlength="40" autocomplete="off" value="${esc(template?.name ?? start.name ?? "")}"></div>
+            ${tagField}
+            <div>${form.html}</div><p class="hint">Days already on a program keep the version they have.</p>`,
           setup: (el) => {
             form.setup?.(el);
             form.total?.(el);
             wireRows(el, () => form.total?.(el));
+            readTags = wireTags(el, kind, template?.tags ?? start.tags ?? []);
           },
           onSubmit: (el) => {
             const name = $("tplName").value.trim();
             if (!name) return invalid($("tplName"), "Give it a name.");
+            const { error: tagError, tags, fresh } = readTags();
+            if (tagError) return tagError;
             const { error, ...data } = form.read(el);
             if (error) return error;
-            const next = { id: template?.id ?? newId(), name, ...data };
+            const next = { id: template?.id ?? newId(), name, tags, ...data };
             const ok = store(kind, (list) => {
               const i = list.findIndex((x) => x.id === next.id);
               if (i < 0) list.unshift(next);
               else list[i] = next;
-            });
+            }, fresh.length ? [...customTags(kind), ...fresh] : undefined);
             if (!ok) return "Couldn't save. This browser's storage is full or blocked.";
             toast(`${name} saved`);
           }
@@ -1363,6 +1524,55 @@
       remove(kind, template) {
         const index = getLibrary()[kind].findIndex((x) => x.id === template.id);
         if (store(kind, (list) => list.splice(index, 1))) toast(`${template.name} deleted`, () => store(kind, (list) => list.splice(index, 0, template)));
+      },
+      // Rename or delete the custom tags of one tab. Renames wait for Save; a delete happens once it is confirmed.
+      manageTags(kind) {
+        const { one, label } = find(KINDS, kind);
+        const none = `<p class="hint">No custom tags yet. To make one, type it in the Tags field when you create or edit a ${one}.</p>`;
+        const countOf = (tag) => plural(getLibrary()[kind].filter((t) => t.tags.includes(tag)).length, one);
+        const tags = customTags(kind);
+        openSheet({
+          title: `${label.replace(/s$/, "")} tags`, small: true, cancel: "Close", submit: tags.length ? "Save names" : "Done",
+          body: tags.length ? `<ul class="tag-rows">${tags.map((tag) => `<li><input type="text" maxlength="24" autocomplete="off" value="${esc(tag)}" data-old="${esc(tag)}" aria-label="Name of tag ${esc(tag)}"><small>${countOf(tag)}</small><button class="outline" type="button" data-drop aria-label="Delete tag ${esc(tag)}">Delete</button></li>`).join("")}</ul>` : none,
+          setup: (el) => el.addEventListener("click", (e) => {
+            const row = e.target.closest("[data-drop]")?.closest("li");
+            if (!row) return;
+            const tag = row.querySelector("input").dataset.old;
+            openSheet({
+              title: `Delete "${tag}"?`, small: true, danger: true, submit: "Delete tag",
+              body: `<p>${/^0/.test(countOf(tag)) ? `No ${label.toLowerCase()} use it.` : `This removes it from ${countOf(tag)}. The ${label.toLowerCase()} themselves stay.`}</p>`,
+              onSubmit: () => {
+                const ok = store(kind, (list) => list.forEach((t) => { t.tags = t.tags.filter((x) => x !== tag); }), customTags(kind).filter((x) => x !== tag));
+                if (!ok) return "Couldn't save. This browser's storage is full or blocked.";
+                row.remove();
+                if (!el.querySelector("[data-old]")) {
+                  el.querySelector(".sheet-body").innerHTML = none;
+                  el.querySelector("[type=submit]").textContent = "Done";
+                }
+                toast(`Tag ${tag} deleted`);
+                setTimeout(() => (el.querySelector("[data-old]") ?? el.querySelector("[type=submit]")).focus()); // its Delete button is gone
+              }
+            });
+          }),
+          onSubmit: (el) => {
+            const current = customTags(kind);
+            const rows = [...el.querySelectorAll("[data-old]")].filter((input) => current.includes(input.dataset.old));
+            const names = [...find(KINDS, kind).filters.flat(), ...current.filter((tag) => !rows.some((input) => input.dataset.old === tag))];
+            const renamed = {};
+            for (const input of rows) {
+              const name = cleanTag(input.value);
+              if (!name) return invalid(input, "Enter a name, or delete the tag.");
+              const same = names.find((x) => sameName(x, name));
+              if (same) return invalid(input, `There's already a tag called ${same}.`);
+              names.push(name);
+              if (name !== input.dataset.old) renamed[input.dataset.old] = name;
+            }
+            if (!Object.keys(renamed).length) return;
+            const rename = (tag) => (Object.hasOwn(renamed, tag) ? renamed[tag] : tag);
+            if (!store(kind, (list) => list.forEach((t) => { t.tags = t.tags.map(rename); }), current.map(rename), rename)) return "Couldn't save. This browser's storage is full or blocked.";
+            toast("Tags saved");
+          }
+        });
       }
     };
   }
@@ -1400,11 +1610,13 @@
           ${fixed ? "" : '<button class="btn quiet" id="addWeek" type="button">+ Add week</button>'}
         </div>
         <aside class="drawer" id="drawer" aria-labelledby="drawerTitle">
-          <div class="drawer-head"><h2 id="drawerTitle">Library</h2><button class="icon-btn phone-only" id="drawerClose" type="button" aria-label="Close library"></button></div>
-          <div class="segments small" id="sideTabs" role="group" aria-label="Template type"></div>
-          <p class="hint">Drag onto a day, or select one and then pick days.</p>
-          <button class="btn quiet" id="newTemplate" type="button"></button>
+          <div class="drawer-head"><h2 id="drawerTitle">Library</h2><button class="outline" id="newTemplate" type="button"></button><button class="icon-btn phone-only" id="drawerClose" type="button" aria-label="Close library"></button></div>
+          <div class="search">${icon("search")}<input id="libSearch" type="search" placeholder="Search names, exercises, foods, tags" aria-label="Search the library" autocomplete="off"></div>
+          <div class="segments small" id="sideTabs" role="group" aria-label="Library type"></div>
+          <div class="chips" id="libChips" role="group" aria-label="Filter by tag"></div>
+          <div class="lib-sort"><span class="hint">Drag to a day, or click to preview</span><select id="libSort" aria-label="Sort the library"><option value="recent">Recently used</option><option value="most">Most used</option><option value="name">A to Z</option></select></div>
           <div class="tpl-list" id="sideList"></div>
+          <div class="menu" id="libMenu" popover><button type="button" data-tool="edit">Edit</button><button type="button" data-tool="duplicate">Duplicate</button><button type="button" data-tool="remove">Delete</button></div>
         </aside>
         <div class="brush" id="brush" role="status" hidden></div>`;
 
@@ -1485,6 +1697,18 @@
       render();
     });
 
+    const freshIds = (rows, taken) => rows.map((x) => (taken.some((y) => y.id === x.id) ? { ...x, id: newId() } : x));
+    // A full plan replaces the day's meals. A single meal joins them, in the place of one with the same label.
+    const addMeals = (old, added) => {
+      if (!old || !added || added.items.length > 1) return added;
+      const [meal] = freshIds(added.items, old.items);
+      const at = old.items.findIndex((m) => m.label === meal.label);
+      const items = at < 0 ? [...old.items, meal] : old.items.map((m, i) => (i === at ? meal : m));
+      const place = (m) => (DAY_TAGS.indexOf(m.label) + 1 || 9);
+      return { ...old, items: at < 0 ? items.sort((a, b) => place(a) - place(b)) : items };
+    };
+    // Tasks add up. One the day already has isn't repeated.
+    const addTasks = (old, added) => (!old || !added ? added : { ...old, tasks: [...old.tasks, ...freshIds(added.tasks.filter((t) => !old.tasks.some((o) => sameName(o.text, t.text))), old.tasks)] });
     // A day with an item from the library or the clipboard added to it.
     const withItem = (old, item) => {
       const library = getLibrary();
@@ -1492,18 +1716,22 @@
       const day = clone(old) ?? emptyDay();
       if (item.kind === "rest") { day.rest = true; day.workout = null; }
       else if (item.kind === "workouts") { day.rest = false; day.workout = clone(find(library.workouts, item.id)); }
-      else day[item.kind] = clone(find(library[item.kind], item.id));
+      else if (item.kind === "meals") day.meals = addMeals(day.meals, clone(find(library.meals, item.id)));
+      else day.tasks = addTasks(day.tasks, clone(find(library.tasks, item.id)));
       return day;
     };
     const apply = (i, item) => {
       // The day in the editor only changes through its draft.
       if (i === openDay) {
         const draft = readDraft();
-        if (draft) drawDraft(withItem(draft.day, item));
-        return;
+        if (!draft) return false;
+        drawDraft(withItem(draft.day, item));
+      } else {
+        if (!commit((p) => { p.days[i] = withItem(p.days[i], item); })) return false;
+        focusDay(i);
       }
-      commit((p) => { p.days[i] = withItem(p.days[i], item); });
-      focusDay(i);
+      if (["workouts", "meals", "tasks"].includes(item.kind)) countUse(item.id);
+      return true;
     };
     const focusDay = (i) => weeksBox.querySelector(`.day[data-i="${i}"] .day-main`)?.focus({ preventScroll: true });
 
@@ -1539,19 +1767,19 @@
       const meals = day?.meals?.items ?? [];
       const tasks = day?.tasks?.tasks ?? [];
       const lines = [
-        training && ["train", "training", `<b>${esc(training[0])}</b> <span>${training[1]}</span>`, training.join(", ")],
-        meals.length && ["eat", "nutrition", `<span>${mealsLine(meals)}</span>`, mealsLine(meals)],
-        tasks.length && ["tasks", "tasks", `<span>${plural(tasks.length, "task")}</span>`, plural(tasks.length, "task")]
+        training && ["train", "training", `<b>${esc(training[0])}</b>`, training.join(", ")],
+        meals.length && ["eat", "nutrition", meals.length, mealsLine(meals)],
+        tasks.length && ["tasks", "tasks", tasks.length, plural(tasks.length, "task")]
       ].filter(Boolean);
       const spoken = [day?.rest && "Rest day", ...lines.map((l) => l[3]), score?.overall != null && `${score.overall}% done`].filter(Boolean).join(", ") || "nothing planned";
       const results = score && score.overall !== null;
       const classes = ["day", !day && "blank", day?.rest && "rest", isToday && "today", past && "past", i === openDay && "open"].filter(Boolean).join(" ");
       return `<div class="${classes}" data-i="${i}">
         <button class="day-main" type="button" aria-expanded="${i === openDay}" aria-label="${name}${isToday ? ", today" : ""}: ${esc(spoken)}">
-          <span class="day-date">${date ? `${fmt(date, { weekday: "short" })} ${toDate(date).getDate()}` : weekday(i, "short")}${isToday ? ' <span class="today-tag">Today</span>' : ""}</span>
+          <span class="day-date">${isToday ? `<span class="today-tag">Today ${toDate(date).getDate()}</span>` : date ? `${fmt(date, { weekday: "short" })} ${toDate(date).getDate()}` : weekday(i, "short")}${results ? ` <span class="overall">${score.overall}%</span>` : ""}</span>
           ${day?.rest ? '<span class="rest-mark">Rest</span>' : ""}
-          ${results ? `${day.workout ? `<b class="past-name">${esc(day.workout.name)}</b>` : ""}<span class="overall">${score.overall}%</span>${PILLARS.map((x) => pillarBar(x, score[x[0]], false, x[0] === "training" && day.rest ? "Rest" : "None")).join("")}`
-            : lines.map(([symbol, pillar, html]) => `<span class="line p-${pillar}">${icon(symbol)}<span>${html}</span></span>`).join("") + (past && day ? '<span class="hint">No results</span>' : "")}
+          ${results ? `${day.workout ? `<b class="past-name">${esc(day.workout.name)}</b>` : ""}${PILLARS.map((x) => pillarBar(x, score[x[0]], false, x[0] === "training" && day.rest ? "Rest" : "None")).join("")}`
+            : lines.map(([symbol, pillar, html, title]) => `<span class="line p-${pillar}" title="${esc(title)}">${icon(symbol)}<span>${html}</span></span>`).join("") + (past && day ? '<span class="hint">No results</span>' : "")}
         </button>
         <div class="day-tools"><button type="button" data-act="copy" aria-label="Copy ${name}" title="Copy day">${icon("copy")}</button></div>
       </div>`;
@@ -1584,7 +1812,7 @@
       const counts = Array.from({ length: p.weeks }, (_, w) => p.days.slice(w * 7, w * 7 + 7).filter((d) => d?.workout).length);
       const [low, high] = [Math.min(...counts), Math.max(...counts)];
       const unplanned = p.days.filter((d) => !d).length;
-      $("summary").innerHTML = !fixed && unplanned === p.days.length ? '<span class="hint">Drag workouts, meals and tasks onto the days, or select a day to write your own.</span>' : [
+      $("summary").innerHTML = !fixed && unplanned === p.days.length ? '<span class="hint">Drag items onto the days, or select a day to write your own.</span>' : [
         `${low === high ? low : `${low} to ${high}`} ${high === 1 ? "workout" : "workouts"} per week`,
         plural(p.weeks, "week"),
         plural(p.days.filter((d) => d?.rest).length, "rest day"),
@@ -1707,6 +1935,7 @@
         draftDay = p.days[openDay];
         baseline = fingerprint();
       }
+      syncAdd();
     }
     // Only the current week starts open. A build, or a program that hasn't started, opens on week 1.
     const resetView = () => {
@@ -2098,18 +2327,57 @@
       }));
     }
 
-    /* ----- Library drawer: drag, or select then pick days ----- */
+    /* ----- Library: search, filter, preview, then drag or add to a day ----- */
 
-    const tools = templateTools(() => renderLibrary());
+    const tools = templateTools((kind, renamed) => {
+      if (renamed) picked[kind] = picked[kind].map(renamed);
+      renderLibrary();
+    });
+    const picked = { workouts: [], meals: [], tasks: [] }; // filter chips that are on, per tab
+    let expanded = null; // id of the item showing its details
+    let menuFor = null;  // id of the item whose "..." menu is open
+    const words = () => $("libSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = (t, terms) => { const text = searchText(t); return terms.every((word) => text.includes(word)); };
+
+    const addHtml = () => (openDay === null ? "Add to a day" : `Add to selected day <small>${dayName(program(), openDay, SHORT_DAY)}</small>`);
+    // The button in an open preview names the selected day, so it follows the calendar.
+    const syncAdd = () => { const button = $("sideList").querySelector("[data-place]"); if (button) button.innerHTML = addHtml(); };
+
     function renderLibrary() {
       const library = getLibrary();
-      $("sideTabs").innerHTML = KINDS.map((k) => `<button type="button" data-tab="${k.id}" aria-pressed="${k.id === tab}" class="p-${k.pillar}">${icon(k.symbol)}${k.label}</button>`).join("");
-      $("newTemplate").textContent = `New ${find(KINDS, tab).one}`;
-      const tile = (kind, id, name, about) => `<div class="tpl${brush?.kind === kind && brush.id === id ? " picked" : ""}" draggable="true" data-kind="${kind}" data-id="${id}" data-name="${esc(name)}">
-        <div class="tpl-main" role="button" tabindex="0" aria-pressed="${brush?.kind === kind && brush.id === id}"><b>${esc(name)}</b><small>${esc(about)}</small></div>
-        ${kind === "rest" ? "" : `<div class="tpl-acts">${[["edit", "Edit", "edit"], ["duplicate", "Duplicate", "copy"], ["remove", "Delete", "trash"]].map(([act, label, symbol]) => `<button type="button" data-tool="${act}" aria-label="${label} ${esc(name)}" title="${label}">${icon(symbol)}</button>`).join("")}</div>`}</div>`;
-      $("sideList").innerHTML = (tab === "workouts" ? tile("rest", "rest", "Rest day", "No training") : "")
-        + (library[tab].map((t) => tile(tab, t.id, t.name, templateSummary(tab, t))).join("") || '<p class="hint">Nothing here yet.</p>');
+      const kind = find(KINDS, tab);
+      const terms = words();
+      const groups = tagGroups(tab);
+      const on = picked[tab] = picked[tab].filter((tag) => groups.flat().includes(tag)); // drops deleted tags
+      const favorites = getFavorites();
+      const use = getUse();
+      $("sideTabs").innerHTML = KINDS.map((k) => `<button type="button" data-tab="${k.id}" aria-pressed="${k.id === tab}" class="p-${k.pillar}">${icon(k.symbol)}${k.label}<span>${library[k.id].filter((t) => matches(t, terms)).length}</span></button>`).join("");
+      $("libChips").innerHTML = groups.map((group) => (group.length ? `<div class="chips">${group.map((tag) => `<button class="chip" type="button" data-tag="${esc(tag)}" aria-pressed="${on.includes(tag)}">${esc(tag)}</button>`).join("")}</div>` : "")).join("") + '<button class="link" type="button" data-manage>Manage tags</button>';
+      $("newTemplate").textContent = `New ${kind.one}`;
+
+      const byName = (a, b) => a.name.localeCompare(b.name, "en", { numeric: true });
+      const at = { recent: 1, most: 0 }[$("libSort").value];
+      const order = at === undefined ? byName : (a, b) => (use[b.id]?.[at] ?? 0) - (use[a.id]?.[at] ?? 0) || byName(a, b);
+      const found = library[tab]
+        .filter((t) => matches(t, terms) && groups.every((group) => { const wanted = group.filter((tag) => on.includes(tag)); return !wanted.length || wanted.some((tag) => t.tags.includes(tag)); }))
+        .sort(order);
+
+      const row = (type, t, meta, detail) => {
+        const open = expanded === t.id;
+        const star = favorites.includes(t.id);
+        return `<div class="tpl${open ? " open" : ""}${brush?.kind === type && brush.id === t.id ? " picked" : ""}" draggable="true" data-kind="${type}" data-id="${t.id}" data-name="${esc(t.name)}">
+          <div class="tpl-row"><button class="tpl-main" type="button" aria-expanded="${open}"><b>${esc(t.name)}</b><small>${esc(meta)}</small></button>
+          ${type === "rest" ? "" : `<button class="icon-btn tpl-more" type="button" popovertarget="libMenu" data-more aria-label="More actions for ${esc(t.name)}">${icon("more")}</button>
+          <button class="icon-btn tpl-star" type="button" data-star aria-pressed="${star}" aria-label="Favorite ${esc(t.name)}" title="${star ? "Remove from favorites" : "Add to favorites"}">${icon("star")}</button>`}</div>
+          ${open ? `<div class="tpl-detail">${detail}<button class="btn quiet wide" type="button" data-place>${addHtml()}</button></div>` : ""}</div>`;
+      };
+      const rows = (list) => list.map((t) => row(tab, t, metaOf(tab, t), detailOf(tab, t))).join("");
+      const starred = found.filter((t) => favorites.includes(t.id));
+      const others = found.filter((t) => !favorites.includes(t.id));
+      const rest = tab === "workouts" && !on.length && terms.every((word) => "rest day".includes(word))
+        ? row("rest", { id: "rest", name: "Rest day" }, "No training", '<p class="hint">Marks the day as rest and takes its workout away. Meals and tasks stay.</p>') : "";
+      $("sideList").innerHTML = (starred.length ? `<h3>Favorites</h3>${rows(starred)}${others.length || rest ? `<h3>All ${kind.label.toLowerCase()}</h3>` : ""}` : "") + rest + rows(others)
+        + (found.length || rest ? "" : `<div class="no-match"><p><b>No matches</b></p><div class="actions"><button class="btn quiet" type="button" data-create>Create new</button>${on.length ? '<button class="link" type="button" data-clear>Clear filters</button>' : ""}</div></div>`);
     }
     // The library is always on screen, except on a phone, where the Library button opens it over the page.
     const setDrawer = (open) => {
@@ -2118,7 +2386,7 @@
     };
     $("drawerToggle").addEventListener("click", () => {
       setDrawer(true);
-      $("sideTabs").querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      $("libSearch").focus({ preventScroll: true });
     });
     $("drawerClose").addEventListener("click", () => { setDrawer(false); $("drawerToggle").focus({ preventScroll: true }); });
     $("newTemplate").addEventListener("click", () => tools.edit(tab, null));
@@ -2128,26 +2396,78 @@
       const button = e.target.closest("button");
       if (!button) return;
       tab = button.dataset.tab;
-      renderLibrary();
+      changeList();
       $("sideTabs").querySelector(`[data-tab="${tab}"]`).focus();
     });
-    const pick = (el) => {
-      const item = itemOf(el);
-      setBrush(brush?.kind === item.kind && brush.id === item.id ? null : item);
-      if (narrow.matches && brush) return setDrawer(false); // the drawer covers the days on a phone
-      $("sideList").querySelector(`[data-kind="${item.kind}"][data-id="${item.id}"] .tpl-main`)?.focus({ preventScroll: true });
+    const rowOf = (id) => $("sideList").querySelector(`.tpl[data-id="${id}"]`);
+    // After a redraw, focus goes back to the same control on the same item.
+    const redraw = (id, control) => {
+      renderLibrary();
+      rowOf(id)?.querySelector(control)?.focus({ preventScroll: true });
+    };
+    const changeList = () => { renderLibrary(); $("sideList").scrollTop = 0; };
+    $("libSearch").addEventListener("input", changeList);
+    // Escape clears the search first, before it closes the day or puts away what's being placed.
+    $("libSearch").addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !e.target.value) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.target.value = "";
+      changeList();
+    });
+    $("libSort").addEventListener("change", changeList);
+    $("libChips").addEventListener("click", (e) => {
+      if (e.target.closest("[data-manage]")) return tools.manageTags(tab);
+      const tag = e.target.closest("button")?.dataset.tag;
+      if (!tag) return;
+      picked[tab] = picked[tab].includes(tag) ? picked[tab].filter((t) => t !== tag) : [...picked[tab], tag];
+      changeList();
+      [...$("libChips").querySelectorAll("[data-tag]")].find((el) => el.dataset.tag === tag)?.focus({ preventScroll: true });
+    });
+
+    // Adds to the day that is open in the editor. With none open, the next days clicked get the item.
+    const addItem = (item) => {
+      if (openDay === null) {
+        setBrush(brush?.kind === item.kind && brush.id === item.id ? null : item);
+        rowOf(item.id)?.querySelector("[data-place]")?.focus({ preventScroll: true });
+      } else apply(openDay, item); // the editor shows it as an unsaved change
+      if (narrow.matches && (brush || openDay !== null)) setDrawer(false); // the drawer covers the days on a phone
     };
     $("sideList").addEventListener("click", (e) => {
+      if (e.target.closest("[data-create]")) return tools.edit(tab, null, { name: $("libSearch").value.trim().slice(0, 40), tags: picked[tab] });
+      if (e.target.closest("[data-clear]")) { picked[tab] = []; changeList(); return $("libSearch").focus({ preventScroll: true }); }
       const el = e.target.closest(".tpl");
       if (!el) return;
+      const { id } = el.dataset;
+      if (e.target.closest("[data-more]")) { menuFor = id; return; } // the button itself opens the menu
+      if (e.target.closest("[data-place]")) return addItem(itemOf(el));
+      if (e.target.closest("[data-star]")) {
+        const list = getFavorites();
+        save(KEYS.favorites, list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+        return redraw(id, "[data-star]");
+      }
+      if (!e.target.closest(".tpl-main")) return;
+      expanded = expanded === id ? null : id;
+      redraw(id, ".tpl-main");
+      rowOf(id).scrollIntoView({ block: "nearest" });
+    });
+    // One menu serves every row. It opens under the button that was pressed, or above it near the bottom.
+    $("libMenu").addEventListener("toggle", (e) => {
+      const button = rowOf(menuFor)?.querySelector("[data-more]");
+      if (e.newState !== "open" || !button) return;
+      const box = button.getBoundingClientRect();
+      const { offsetHeight, offsetWidth } = $("libMenu");
+      $("libMenu").style.top = `${box.bottom + 4 + offsetHeight > innerHeight ? box.top - 4 - offsetHeight : box.bottom + 4}px`;
+      $("libMenu").style.left = `${Math.max(8, box.right - offsetWidth)}px`;
+    });
+    $("sideList").addEventListener("scroll", () => $("libMenu").hidePopover());
+    $("libMenu").addEventListener("click", (e) => {
       const tool = e.target.closest("[data-tool]")?.dataset.tool;
-      if (!tool) return pick(el);
-      const template = find(getLibrary()[tab], el.dataset.id);
+      if (!tool) return;
+      $("libMenu").hidePopover();
+      const template = find(getLibrary()[tab], menuFor);
       if (template) tools[tool](tab, template);
       else renderLibrary(); // deleted in another tab
-    });
-    $("sideList").addEventListener("keydown", (e) => {
-      if ((e.key === "Enter" || e.key === " ") && e.target.matches(".tpl-main")) { e.preventDefault(); pick(e.target.parentElement); }
     });
     $("sideList").addEventListener("dragstart", (e) => {
       const el = e.target.closest(".tpl");
@@ -2377,5 +2697,5 @@
   /* ================= Start ================= */
 
   initShell();
-  ({ dashboard: initDashboard, clients: initClients, client: initClient, programs: initPrograms, messages: initMessages, invite: initInvite })[document.body.dataset.page]();
+  ({ dashboard: initDashboard, client: initClient, programs: initPrograms, messages: initMessages, invite: initInvite })[document.body.dataset.page]();
 })();
