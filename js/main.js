@@ -60,7 +60,9 @@
     chevron: "M6 9l6 6 6-6",
     search: "M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0zM16 16l4.500 4.500",
     star: "M12 4l2.500 5.200 5.700.7-4.200 3.900 1.100 5.700-5.100-2.800-5.100 2.800 1.100-5.700-4.200-3.900 5.700-.7z",
-    more: "M5 12h.1M12 12h.1M19 12h.1"
+    more: "M5 12h.1M12 12h.1M19 12h.1",
+    flag: "M6 21V4M6 5c4-2 7 2 12 0v9c-5 2-8-2-12 0",
+    plus: "M12 5v14M5 12h14"
   };
   const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
 
@@ -547,11 +549,18 @@
 
   /* ----- A client's history ----- */
 
+  // Sample clients did eight weeks of another program before the first one on record, so there is something to compare with.
+  const sampleBefore = (client, until) => {
+    const other = SEED_STARTERS[(SEED_STARTERS.findIndex((t) => t.id === client.program) + 1) % SEED_STARTERS.length];
+    const start = addDays(mondayOf(until), -56);
+    return { name: other.name, weeks: 9, start, from: start, until, days: Array.from({ length: 63 }, (_, i) => other.days[i % other.days.length]) };
+  };
   // The program that was running on a date. When a program is replaced, the old one is kept for its history.
   const checkIns = (client) => {
     const runs = [...(load(KEYS.past, {})[client.id] ?? []).map(updateDays), getProgram(client)]
       .map((p) => ({ ...p, from: p.since > p.start ? p.since : p.start, until: p.until ?? addDays(p.start, p.days.length) }));
-    const first = runs.map((p) => p.from).sort()[0];
+    runs.unshift(sampleBefore(client, runs.map((p) => p.from).sort()[0]));
+    const first = runs[0].from;
     const list = [];
     for (let date = today(), n = 0; date >= first && n < 400; date = addDays(date, -1), n++) {
       const program = runs.findLast((p) => date >= p.from && date < p.until);
@@ -568,7 +577,7 @@
   const moodOn = (client, date, score) => (date === today() ? getMood(client) : find(MOODS, load(KEYS.moods, {})[dayKey(client.id, date)])
     ?? find(MOODS, score.overall >= 90 ? "fired-up" : score.overall >= 75 ? "good" : score.overall >= 55 ? "okay" : score.overall >= 35 ? "low" : "rough"));
   const noteOn = (client, date, score) => {
-    if (date === today()) return "";
+    if (date === today() || rand(`${client.id}|${date}|writes`) > 0.25) return ""; // most days come without one
     const notes = NOTES.find(([least]) => score.overall >= least)[1];
     return notes[Math.floor(rand(`${client.id}|${date}|note`) * notes.length)];
   };
@@ -576,7 +585,7 @@
   // Sample weigh-ins: the weekly numbers, counted back from today, with small daily swings in between.
   const weightOn = (client, date) => {
     const back = daysBetween(date, today());
-    if (back < 0 || back > Math.max(49, client.week * 7 + 28)) return null;
+    if (back < 0 || back > client.week * 7 + 56) return null;
     const last = client.weights.length - 1;
     const weekly = (k) => (k <= last ? client.weights[last - k] : client.weights[0] - ((client.weights[last] - client.weights[0]) / last) * 0.4 * (k - last) + (rand(`${client.id}|${k}|weight`) - 0.5) * 0.8);
     const k = Math.floor(back / 7);
@@ -590,6 +599,20 @@
     for (let date = today(), value = weightOn(client, date); value !== null && date >= from; date = addDays(date, -1), value = weightOn(client, date)) list.unshift({ date, value });
     return list;
   };
+
+  // Why a day needs the coach's attention, if it does. A day that isn't over can't be behind yet.
+  const missedWorkout = (client, d) => {
+    if (d.date >= today()) return false;
+    const checks = getChecks(client, d.date, d.day);
+    return d.day.sessions.some((w) => w.exercises.length && !w.exercises.some((x) => checks.includes(`x:${x.id}`)));
+  };
+  const LOW_SCORE = 60;
+  const flagsOf = (client, d) => [
+    d.date < today() && d.score.overall !== null && d.score.overall < LOW_SCORE && `Score under ${LOW_SCORE}%`,
+    missedWorkout(client, d) && "Missed workout",
+    ["rough", "low"].includes(d.mood.id) && `Mood ${d.mood.label}`,
+    d.note && "Note from the client"
+  ].filter(Boolean);
 
   // The last sign of life: a check-off or a message.
   const lastCheckIn = (client) => Math.max(Date.now() - client.seen * 36e5, getMessages(client).findLast((m) => m.from === "client")?.at ?? 0);
@@ -1043,9 +1066,12 @@
     document.title = `${client.name} | RIUP Coach`;
     const TABS = [["overview", "Overview"], ["program", "Program"], ["checkins", "Check-ins"], ["messages", "Messages"]];
     let tab = null;
-    let range = "program";
-    let shownDays = 28;
+    let range = "program";  // shared by Overview and Check-ins
     let openDate = null;    // the check-in that is unfolded
+    let openWeeks = null;   // the weeks that are unfolded, or null for just the newest one
+    let filter = "all";     // which check-ins are listed
+    let view = "list";      // or "calendar"
+    let month = null;       // the month the calendar shows, like "2026-12"
     let planner = null;     // the calendar, built the first time its tab opens
 
     const drawHead = () => {
@@ -1057,59 +1083,99 @@
       $("tabs").innerHTML = TABS.map(([id, label]) => `<button type="button" role="tab" id="for-${id}" data-go="${id}" aria-controls="tab-${id}" aria-selected="${id === tab}"${id === tab ? "" : ' tabindex="-1"'}>${label}${id === "messages" && isUnread(client) ? '<i class="dot"><span class="visually-hidden"> unread</span></i>' : ""}</button>`).join("");
     };
 
+    /* ----- The time range, for Overview and Check-ins ----- */
+
+    const RANGES = [["7", "7 days"], ["14", "14 days"], ["30", "30 days"], ["90", "90 days"], ["program", "This program"], ["all", "All time"]];
+    const rangeHtml = () => `<label class="range-pick"><span class="visually-hidden">Time range</span><select id="range">${RANGES.map(([id, label]) => `<option value="${id}"${id === range ? " selected" : ""}>${label}</option>`).join("")}</select></label>`;
+    // The days in the range, and the check-ins on them, newest first. A range ends today, or on the last day of a finished program.
+    const inRange = () => {
+      const p = getProgram(client);
+      const all = checkIns(client);
+      const end = addDays(p.start, p.weeks * 7 - 1);
+      const from = range === "program" ? [dayOne(p), p.since ?? ""].sort()[1] : [range === "all" ? "" : addDays(today(), 1 - range), all.at(-1)?.date ?? today()].sort()[1]; // no earlier than the first check-in
+      const to = range === "program" && end < today() ? end : today();
+      return { p, all, from, to, days: all.filter((d) => d.date >= from && d.date <= to) };
+    };
+    const between = (from, to) => `<span class="when">${shortDate(from)} to ${shortDate(to)}</span>`;
+    // Today only counts once it's over.
+    const finished = (days) => days.filter((d) => d.date < today());
+    const notStarted = (p) => `${esc(p.name)} starts <span class="when">${shortDate(dayOne(p))}</span>. Pick another time range to see what came before.`;
+
     /* ----- Overview ----- */
 
-    const weekBars = (p) => Array.from({ length: p.weeks }, (_, w) => {
-      const avg = averageScores(pastScores(client, p, w * 7, w * 7 + 7));
-      const first = addDays(p.start, w * 7);
-      const running = first <= today() && addDays(first, 6) >= today();
-      const said = `Week ${w + 1}${running ? " so far" : ""}, ${shortDate(first)} to ${shortDate(addDays(first, 6))}: ${avg.overall === null ? (first > today() ? "upcoming" : "no results") : `${avg.overall}%. ${PILLARS.map(([key, label]) => `${label} ${avg[key] === null ? "none" : `${avg[key]}%`}`).join(", ")}`}`;
-      return `<li${running ? ' class="running"' : ""} tabindex="0" role="img" aria-label="${said}"><b>${avg.overall === null ? "" : `${avg.overall}%`}</b><span>${avg.overall === null ? "" : PILLARS.map(([key]) => `<i class="p-${key}" style="height:${avg[key] ?? 0}%"></i>`).join("")}</span><small>${w + 1}</small></li>`;
-    }).join("");
+    const bar = (label, name, avg, dates, { running, empty = "no results" } = {}) => {
+      const said = `${name}${running ? " so far" : ""}${dates ? `, ${dates}` : ""}: ${avg.overall === null ? empty : `${avg.overall}%. ${PILLARS.map(([key, title]) => `${title} ${avg[key] === null ? "none" : `${avg[key]}%`}`).join(", ")}`}`;
+      return `<li${running ? ' class="running"' : ""} tabindex="0" role="img" aria-label="${said}"><b>${avg.overall === null ? "" : `${avg.overall}%`}</b><span>${avg.overall === null ? "" : PILLARS.map(([key]) => `<i class="p-${key}" style="height:${avg[key] ?? 0}%"></i>`).join("")}</span><small>${label}</small></li>`;
+    };
+    // One group of bars per day for up to 14 days, otherwise per week.
+    const barsHtml = ({ p, from, to, days }) => {
+      if (range === "7" || range === "14") {
+        const length = daysBetween(from, to) + 1;
+        return Array.from({ length }, (_, i) => addDays(from, i)).map((date) => bar(`${fmt(date, { weekday: length > 7 ? "narrow" : "short" })}<br>${toDate(date).getDate()}`, dayDate(date), averageScores([days.find((d) => d.date === date)?.score]), "", { running: date === today() })).join("");
+      }
+      const first = range === "program" ? p.start : mondayOf(from);
+      const count = range === "program" ? p.weeks : Math.floor(daysBetween(first, to) / 7) + 1;
+      return Array.from({ length: count }, (_, w) => {
+        const [start, end] = [addDays(first, w * 7), addDays(first, w * 7 + 6)];
+        const avg = averageScores(finished(days).filter((d) => d.date >= start && d.date <= end).map((d) => d.score));
+        const dates = `${shortDate(start)} to ${shortDate(end)}`;
+        const more = { running: start <= today() && end >= today(), empty: start > today() ? "upcoming" : "no results" };
+        return range === "program" ? bar(w + 1, `Week ${w + 1}`, avg, dates, more) : bar(shortDate(start), "Week", avg, dates, more);
+      }).join("");
+    };
 
-    const drawWeight = () => {
-      const box = $("weightChart");
-      const p = getProgram(client);
-      const from = { month: addDays(today(), -27), program: dayOne(p), all: "" }[range];
-      const points = weighIns(client, from);
+    const drawWeight = ({ from, to }) => {
+      const points = weighIns(client, from).filter((x) => x.date <= to);
       const values = points.map((x) => x.value);
       // At least 5 lb of room above and below, on round numbers, so small changes look small.
       const [low, high] = [Math.min(...values) - 5, Math.max(...values) + 5];
       const step = [5, 10, 20, 50].find((n) => (Math.ceil(high / n) - Math.floor(low / n)) <= 5) ?? 100;
       const ticks = [];
       if (points.length) for (let v = Math.floor(low / step) * step; v < high + step; v += step) ticks.push([v, `${v} lb`]);
-      trend(box, points, { name: "Weight", say: pounds, height: 210, ticks });
+      trend($("weightChart"), points, { name: "Weight", say: pounds, height: 210, ticks });
       const change = points.length ? Math.round((values.at(-1) - values[0]) * 10) / 10 : 0;
       $("weightNow").innerHTML = points.length ? `<strong>${pounds(values.at(-1))}</strong> <span class="hint">${change === 0 ? "no change" : `${change < 0 ? "down" : "up"} ${Math.abs(change)} lb`} since <span class="when">${shortDate(points[0].date)}</span></span>` : "";
-      $("ranges").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.range === range));
     };
-    const drawMood = () => {
-      const days = checkIns(client).slice(0, 28).reverse();
-      trend($("moodChart"), days.map((d) => ({ date: d.date, value: MOODS.indexOf(d.mood) })), { name: "Mood", say: (v) => MOODS[v].label, height: 210, dots: true, ticks: MOODS.map((m, i) => [i, m.label]) });
+    const drawMood = ({ days }) => {
+      const points = days.map((d) => ({ date: d.date, value: MOODS.indexOf(d.mood) })).reverse();
+      trend($("moodChart"), points, { name: "Mood", say: (v) => MOODS[v].label, height: 210, dots: points.length <= 31, ticks: points.length ? MOODS.map((m, i) => [i, m.label]) : [] });
+    };
+    const drawCharts = () => { const now = inRange(); drawWeight(now); drawMood(now); };
+
+    // The average of the range, and how it moved from the same number of days before it.
+    const progressHtml = ({ p, all, from, to, days }) => {
+      const avg = averageScores(finished(days).map((d) => d.score));
+      if (avg.overall === null) return `<p class="hint">${range === "program" && dayOne(p) > today() ? notStarted(p) : "Progress shows up after the first full day."}</p>`;
+      const length = daysBetween(from, to) + 1;
+      const [first, last] = [addDays(from, -length), addDays(from, -1)];
+      const earlier = all.filter((d) => d.date >= first && d.date <= last);
+      const known = range !== "all" && earlier.length >= length / 2; // a few stray days would make an unfair comparison
+      const before = known ? averageScores(earlier.map((d) => d.score)) : {};
+      const change = (key) => {
+        const by = avg[key] === null || (before[key] ?? null) === null ? null : avg[key] - before[key];
+        return by === null ? "" : `<span class="change${by ? (by > 0 ? " up" : " down") : ""}" title="It was ${before[key]}% before">${by > 0 ? "+" : ""}${by}%</span>`;
+      };
+      return `<div class="since"><p><strong class="big">${avg.overall}%</strong>${change("overall")}<span class="hint">average, ${between(from, to)}</span></p><div class="averages">${PILLARS.map((x) => `<div>${pillarBar(x, avg[x[0]], true)}${change(x[0])}</div>`).join("")}</div></div>
+        ${range === "all" ? "" : `<p class="hint compared">${known ? `Change compared with ${between(first, last)}` : "Not enough earlier check-ins to compare with"}</p>`}`;
     };
 
     const drawOverview = () => {
-      const p = getProgram(client);
-      const avg = averageScores(pastScores(client, p));
+      const now = inRange();
       const mood = getMood(client);
       const next = nextUp(client);
-      $("tab-overview").innerHTML = `<dl class="facts"><div><dt>Mood today</dt><dd class="mood-cell">${face(mood)}${mood.label}</dd></div><div><dt>Last check-in</dt><dd>${ago(lastCheckIn(client))}</dd></div><div><dt>Next up</dt><dd>${nextHtml(client)}</dd></div></dl>
+      const byDay = range === "7" || range === "14";
+      $("tab-overview").innerHTML = `<div class="tab-top"><dl class="facts"><div><dt>Mood today</dt><dd class="mood-cell">${face(mood)}${mood.label}</dd></div><div><dt>Last check-in</dt><dd>${ago(lastCheckIn(client))}</dd></div><div><dt>Next up</dt><dd>${nextHtml(client)}</dd></div></dl>${rangeHtml()}</div>
       <div class="overview">
-        <section><div class="section-head"><h2>Program progress</h2></div>
-          ${avg.overall === null ? `<p class="hint">${dayOne(p) > today() ? `${esc(p.name)} starts <span class="when">${shortDate(dayOne(p))}</span>. ` : ""}Progress shows up after the first full day.</p>`
-            : `<div class="since"><p><strong class="big">${avg.overall}%</strong><span class="hint">average since day 1, <span class="when">${shortDate(p.since > dayOne(p) ? p.since : dayOne(p))}</span></span></p><div class="averages">${PILLARS.map((x) => pillarBar(x, avg[x[0]], true)).join("")}</div></div>`}
-        </section>
-        <section><div class="section-head"><h2>Week by week</h2><p class="legend">${PILLARS.map(([key, label]) => `<span class="p-${key}">${label}</span>`).join("")}</p></div><div class="week-chart"><ol>${weekBars(p)}</ol><div class="tip" hidden></div></div></section>
-        <section><div class="section-head"><h2>Weight</h2><div class="segments small" id="ranges" role="group" aria-label="Period">${[["month", "4 weeks"], ["program", "Program"], ["all", "All"]].map(([id, label]) => `<button type="button" data-range="${id}">${label}</button>`).join("")}</div></div>
-          <p id="weightNow"></p><div class="trend" id="weightChart"></div></section>
-        <section><div class="section-head"><h2>Mood over time</h2></div><p class="hint">The last 4 weeks of check-ins</p><div class="trend" id="moodChart"></div></section>
+        <section><div class="section-head"><h2>Progress</h2></div>${progressHtml(now)}</section>
+        <section><div class="section-head"><h2>${byDay ? "Day by day" : "Week by week"}</h2><p class="legend">${PILLARS.map(([key, label]) => `<span class="p-${key}">${label}</span>`).join("")}</p></div><div class="week-chart${byDay ? " by-day" : range === "program" ? "" : " dated"}"><ol>${barsHtml(now)}</ol><div class="tip" hidden></div></div></section>
+        <section><div class="section-head"><h2>Weight</h2></div><p id="weightNow"></p><div class="trend" id="weightChart"></div></section>
+        <section><div class="section-head"><h2>Mood</h2></div><div class="trend" id="moodChart"></div></section>
         ${next ? `<section class="next-workout"><div class="section-head"><h2>Next workout</h2><span class="when">${next[1][0].toUpperCase()}${next[1].slice(1)}</span></div>${next[2].length === 1 ? `<h4>${esc(next[0])}</h4>` : ""}<div class="plans">${planHtml(next[2])}</div></section>` : ""}
       </div>`;
-      const weeks = $("tab-overview").querySelector(".week-chart ol");
-      const now = weeks.querySelector(".running");
-      if (now) weeks.scrollLeft = now.offsetLeft - weeks.clientWidth / 2; // only matters when the weeks don't all fit
-      drawWeight();
-      drawMood();
+      const bars = $("tab-overview").querySelector(".week-chart ol");
+      const running = bars.querySelector(".running");
+      if (running) bars.scrollLeft = running.offsetLeft - bars.clientWidth / 2; // only matters when they don't all fit
+      drawCharts();
     };
     // Week bars share one tooltip.
     const weekTip = (e) => {
@@ -1124,48 +1190,135 @@
       tip.style.left = `${Math.min(Math.max(bar.offsetLeft - bar.parentElement.scrollLeft + bar.offsetWidth / 2, half), Math.max(chart.clientWidth - half, half))}px`;
     };
     ["pointerover", "pointerleave", "focusin", "focusout"].forEach((type) => $("tab-overview").addEventListener(type, weekTip));
-    $("tab-overview").addEventListener("click", (e) => {
-      const button = e.target.closest("[data-range]");
-      if (!button) return;
-      range = button.dataset.range;
-      drawWeight();
+    $("main").addEventListener("change", (e) => {
+      if (e.target.id !== "range") return;
+      range = e.target.value;
+      openWeeks = null;
+      DRAW[tab]();
+      $("range").focus({ preventScroll: true });
     });
 
     /* ----- Check-ins ----- */
 
-    const drawCheckIns = () => {
-      const days = checkIns(client);
-      const shown = days.slice(0, shownDays);
-      const row = (d) => {
-        const open = d.date === openDate;
-        return `<li class="checkin${open ? " open" : ""}" data-date="${d.date}">
-          <button type="button" aria-expanded="${open}">
-            <span class="ci-day"><b class="when">${dayDate(d.date)}</b><small>${d.date === today() ? "Today, so far" : `${esc(d.program.name)}, week ${d.week}`}</small></span>
-            <strong class="ci-score">${d.score.overall}%</strong>
-            <span class="ci-pillars">${PILLARS.map((x) => pillarBar(x, d.score[x[0]], false, x[0] === "training" && d.day.rest ? "Rest" : "None")).join("")}</span>
-            <span class="mood-cell">${face(d.mood)}${d.mood.label}</span>
-            <span class="ci-weight">${d.weight === null ? '<span class="hint">No weight</span>' : pounds(d.weight)}</span>
-            <span class="ci-note">${d.note ? `"${esc(d.note)}"` : `<span class="hint">${d.date === today() ? "No note yet" : "No note"}</span>`}</span>
-            ${icon("chevron")}
-          </button>${open ? `<div class="ci-results">${resultsHtml(client, d.day, d.date, d.score)}</div>` : ""}</li>`;
+    const FILTERS = [["all", "All"], ["flagged", "Flagged"], ["notes", "With notes"], ["missed", "Missed workouts"]];
+    const percent = (n) => (n === null ? "\u2013" : `${n}%`);
+    const faceOnly = (mood) => `<span class="mood-cell" title="${mood.label}">${face(mood)}<span class="visually-hidden">Mood ${mood.label}</span></span>`;
+    const flagHtml = (d) => (d.flags.length ? `<span class="flag${d.flags.length === 1 && d.note ? " note" : ""}" title="${d.flags.join(", ")}">${icon("flag")}<span class="visually-hidden">Needs attention: ${d.flags.join(", ")}</span></span>` : "<span></span>");
+    // What unfolds for a day, in the list and under the calendar.
+    const dayDetail = (d) => `<div class="ci-results"><p class="ci-facts"><strong>${d.date === today() ? `${percent(d.score.overall)} so far` : percent(d.score.overall)}</strong><span class="mood-cell">${face(d.mood)}${d.mood.label}</span><span>${d.weight === null ? "No weight" : pounds(d.weight)}</span>${d.flags.length ? `<span class="hint">${d.flags.join(" \u00b7 ")}</span>` : ""}</p>${resultsHtml(client, d.day, d.date, d.score)}</div>`;
+
+    const dayRow = (d) => {
+      const open = d.date === openDate;
+      const rest = d.day.rest;
+      return `<li class="checkin${open ? " open" : ""}${rest ? " rest" : ""}" data-date="${d.date}">
+        <button type="button" aria-expanded="${open}">
+          <span class="ci-day"><b class="when">${dayDate(d.date)}</b>${d.date === today() ? " <small>so far</small>" : ""}</span>
+          ${rest ? '<span class="hint ci-rest">Rest</span>' : `<strong class="ci-score">${percent(d.score.overall)}</strong>
+          <span class="dots">${PILLARS.map((x) => pillarDot(x, d.score[x[0]])).join(" ")}</span>
+          ${faceOnly(d.mood)}
+          <span class="ci-weight">${d.weight === null ? "" : pounds(d.weight)}</span>`}
+          ${flagHtml(d)}
+        </button>${d.note ? `<p class="ci-note">"${esc(d.note)}"</p>` : ""}${open ? dayDetail(d) : ""}</li>`;
+    };
+    // One week of check-ins. Its numbers cover the whole week, whatever the filter shows.
+    const weekGroup = (group) => {
+      const { program, week, days } = group;
+      const open = openWeeks.has(group.key);
+      const avg = averageScores(finished(days).map((d) => d.score));
+      const weights = days.filter((d) => d.weight !== null).map((d) => d.weight);
+      const change = weights.length > 1 ? Math.round((weights[0] - weights.at(-1)) * 10) / 10 : null;
+      const count = (mood) => days.filter((d) => d.mood === mood).length;
+      const mood = days.map((d) => d.mood).reduce((best, m) => (count(m) > count(best) ? m : best)); // a tie goes to the latest
+      const start = addDays(program.start, (week - 1) * 7);
+      return `<li class="ci-week${open ? " open" : ""}" data-week="${group.key}">
+        <button class="ci-week-head" type="button" aria-expanded="${open}">${icon("chevron")}
+          <span class="ci-title"><b>Week ${week}</b> \u00b7 ${between(start, addDays(start, 6))}${program.start === getProgram(client).start ? "" : `<small>${esc(program.name)}</small>`}</span>
+          <strong class="ci-score">${percent(avg.overall)}</strong>
+          <span class="ci-pillars">${PILLARS.map((x) => pillarBar(x, avg[x[0]], false)).join("")}</span>
+          <span class="mood-cell" title="Most common mood">${face(mood)}<span class="ci-mood">${mood.label}</span></span>
+          <span class="ci-weight" title="Weight change this week">${change === null ? "" : `${change > 0 ? "+" : ""}${change.toFixed(1)} lb`}</span></button>
+        ${open ? `<ul class="checkins">${group.shown.map(dayRow).join("")}</ul>` : ""}</li>`;
+    };
+
+    const calendarHtml = (days, matches, from, to) => {
+      const [first, last] = [from.slice(0, 7), to.slice(0, 7)];
+      if (!month || month > last) month = last;
+      if (month < first) month = first;
+      const start = `${month}-01`;
+      const length = new Date(month.slice(0, 4), Number(month.slice(5)), 0).getDate();
+      const cell = (date) => {
+        const d = days.find((x) => x.date === date);
+        const n = toDate(date).getDate();
+        if (!d) return `<span class="cal-day${date === today() ? " now" : ""}">${n}</span>`;
+        // Most scores are high, so the shades spread over 30% to 100%.
+        const shade = d.score.overall === null ? null : Math.round(Math.min(Math.max((d.score.overall - 30) / 70, 0), 1) * 88) + 8;
+        return `<button type="button" class="cal-day${date === today() ? " now" : ""}${shade > 58 ? " bright" : ""}${matches(d) ? "" : " dim"}" data-cal="${date}" aria-pressed="${date === openDate}"${shade === null ? "" : ` style="--shade:${shade}%"`} aria-label="${dayDate(date)}, ${d.score.overall === null ? "no score" : `${d.score.overall}%`}${d.day.rest ? ", rest day" : ""}${d.flags.length ? `. ${d.flags.join(", ")}` : ""}">${n}<b>${d.score.overall === null ? "Rest" : `${d.score.overall}%`}</b>${d.note ? "<i></i>" : ""}</button>`;
       };
-      $("tab-checkins").innerHTML = days.length ? `<div class="checkin-head" aria-hidden="true"><span>Day</span><span>Score</span><span class="ci-pillars"><span>Training</span><span>Nutrition</span><span>Tasks</span></span><span>Mood</span><span>Weight</span><span>Note</span></div>
-        <ul class="checkins">${shown.map(row).join("")}</ul>
-        ${days.length > shown.length ? `<button class="link" type="button" data-more>Show ${Math.min(28, days.length - shown.length)} older days</button>` : ""}`
-        : '<p class="hint">Check-ins show up here once the program starts.</p>';
+      const open = days.find((d) => d.date === openDate && d.date.startsWith(month));
+      const arrow = (by, label, off) => `<button class="icon-btn" type="button" data-month="${by}" aria-label="${label}"${off ? " disabled" : ""}>${icon("back")}</button>`;
+      return `<div class="cal"><div class="cal-head">${arrow(-1, "Previous month", month <= first)}<h2>${fmt(start, { month: "long", year: "numeric" })}</h2>${arrow(1, "Next month", month >= last)}
+          <p class="cal-key" aria-hidden="true">Low <span></span> High <i></i> Note</p></div>
+        <div class="cal-grid"><div aria-hidden="true">${Array.from({ length: 7 }, (_, i) => `<span>${fmt(addDays(mondayOf(today()), i), { weekday: "short" })}</span>`).join("")}</div>${'<span></span>'.repeat(daysBetween(mondayOf(start), start))}${Array.from({ length }, (_, i) => cell(addDays(start, i))).join("")}</div></div>
+        ${open ? `<section class="cal-open"><h3>${dayDate(open.date)}${open.day.rest ? ' <span class="hint">Rest</span>' : ""}</h3>${open.note ? `<p class="ci-note">"${esc(open.note)}"</p>` : ""}${dayDetail(open)}</section>` : ""}`;
+    };
+
+    const drawCheckIns = () => {
+      const { p, from, to, days: raw } = inRange();
+      const days = raw.map((d) => ({ ...d, flags: flagsOf(client, d) }));
+      const test = { all: () => true, flagged: (d) => d.flags.length > 0, notes: (d) => !!d.note, missed: (d) => d.flags.includes("Missed workout") };
+      const matches = test[filter];
+      const groups = [];
+      days.forEach((d) => {
+        const key = `${d.program.start}|${d.program.from}|${d.week}`;
+        let group = groups.at(-1);
+        if (group?.key !== key) groups.push(group = { key, program: d.program, week: d.week, days: [], shown: [] });
+        group.days.push(d);
+        if (matches(d)) group.shown.push(d);
+      });
+      const found = groups.filter((g) => g.shown.length);
+      // Normally just the current week is open. A filter opens every week it finds something in.
+      openWeeks ??= new Set((filter === "all" ? found.slice(0, 1) : found).map((g) => g.key));
+      const none = !days.length ? (range === "program" && dayOne(p) > today() ? notStarted(p) : "No check-ins in this time range.") : { flagged: "Nothing flagged in this time range.", notes: "No notes in this time range.", missed: "No missed workouts in this time range." }[filter];
+      $("tab-checkins").innerHTML = `<div class="tab-top"><div class="chips" role="group" aria-label="Show">${FILTERS.map(([id, label]) => `<button class="chip" type="button" data-filter="${id}" aria-pressed="${id === filter}">${label}<span>${days.filter(test[id]).length}</span></button>`).join("")}</div>
+          <div class="ci-tools"><div class="segments small" role="group" aria-label="View">${[["list", "List"], ["calendar", "Calendar"]].map(([id, label]) => `<button type="button" data-view="${id}" aria-pressed="${id === view}">${label}</button>`).join("")}</div>${rangeHtml()}</div></div>
+        ${view === "calendar" && days.length ? calendarHtml(days, matches, from, to) : found.length ? `<ul class="ci-weeks">${found.map(weekGroup).join("")}</ul>` : `<p class="hint">${none}</p>`}`;
     };
     $("tab-checkins").addEventListener("click", (e) => {
-      if (e.target.closest("[data-more]")) {
-        const next = shownDays;
-        shownDays += 28;
-        drawCheckIns();
-        return $("tab-checkins").querySelectorAll(".checkin > button")[next].focus({ preventScroll: true });
+      const hit = (selector) => e.target.closest(selector);
+      const redraw = (focus) => { drawCheckIns(); $("tab-checkins").querySelector(focus)?.focus({ preventScroll: true }); };
+      const toggle = (date) => { openDate = openDate === date ? null : date; };
+      if (hit("[data-filter]")) {
+        filter = hit("[data-filter]").dataset.filter;
+        openWeeks = null;
+        return redraw(`[data-filter="${filter}"]`);
       }
-      const date = e.target.closest(".checkin > button")?.parentElement.dataset.date;
+      if (hit("[data-view]")) {
+        view = hit("[data-view]").dataset.view;
+        if (view === "calendar") month = openDate?.slice(0, 7) ?? month;
+        return redraw(`[data-view="${view}"]`);
+      }
+      if (hit("[data-month]")) {
+        const { month: by } = hit("[data-month]").dataset;
+        month = toKey(new Date(month.slice(0, 4), Number(month.slice(5)) - 1 + Number(by), 1)).slice(0, 7);
+        redraw(`[data-month="${by}"]`);
+        if (document.activeElement === document.body) $("tab-checkins").querySelector("[data-month]:enabled")?.focus({ preventScroll: true }); // the last month has no next
+        return;
+      }
+      if (hit("[data-cal]")) {
+        const date = hit("[data-cal]").dataset.cal;
+        toggle(date);
+        redraw(`[data-cal="${date}"]`);
+        return $("tab-checkins").querySelector(".cal-open")?.scrollIntoView({ block: "nearest" });
+      }
+      if (hit(".ci-week-head")) {
+        const key = hit(".ci-week").dataset.week;
+        if (!openWeeks.delete(key)) openWeeks.add(key);
+        return redraw(`[data-week="${key}"] > button`);
+      }
+      const date = hit(".checkin > button")?.parentElement.dataset.date;
       if (!date) return;
-      openDate = openDate === date ? null : date;
-      drawCheckIns();
-      $("tab-checkins").querySelector(`[data-date="${date}"] > button`).focus({ preventScroll: true });
+      toggle(date);
+      redraw(`.checkin[data-date="${date}"] > button`);
     });
 
     /* ----- Messages ----- */
@@ -1220,7 +1373,7 @@
       go(next, () => $(`for-${next}`).focus());
     });
     wireMenu($("profileHead"), () => client, { archived: drawHead, deleted: () => { location.href = "index.html"; } });
-    window.addEventListener("resize", () => { if (tab === "overview") { drawWeight(); drawMood(); } });
+    window.addEventListener("resize", () => { if (tab === "overview") drawCharts(); });
 
     show(TABS.some(([id]) => id === asked.get("tab")) ? asked.get("tab") : "overview");
     keepFresh(() => {
@@ -1385,9 +1538,9 @@
       }
     }
   };
-  const addLink = (kind, plus = "+ ") => `<button class="link add" type="button" data-add="${kind}">${plus}${ROWS[kind].add.replace(" ", "<span> ")}</span></button>`;
-  // foot: what goes under the list. In the day editor the Add link sits beside the section's title instead.
-  const rowList = (kind, items, foot = "") => `<div class="row-table"><ul class="rows" data-rows="${kind}">${items.map((x) => ROWS[kind].html(x)).join("")}</ul><p class="none hint">${ROWS[kind].none}</p>${foot && `<div class="row-foot">${foot}</div>`}</div>`;
+  // The button that ends every list.
+  const addButton = (kind, label = ROWS[kind].add) => `<button class="add-row" type="button" data-add="${kind}">+ ${label}</button>`;
+  const rowList = (kind, items, note = "") => `<div class="row-table"><ul class="rows" data-rows="${kind}">${items.map((x) => ROWS[kind].html(x)).join("")}</ul><p class="none hint">${ROWS[kind].none}</p>${addButton(kind)}${note}</div>`;
 
   /* ----- A session: blocks of exercises, some of them grouped. Shared by the day editor and the workout form. ----- */
 
@@ -1399,20 +1552,54 @@
       ${circuit ? `<label><input data-g="rounds" type="number" min="1" max="20" inputmode="numeric" aria-label="Rounds" value="${g.rounds ?? 3}"> rounds</label> ·` : ""}
       <label><span>Rest${circuit ? "" : "<span> between rounds</span>"}</span> <input data-g="rest" type="text" maxlength="8" placeholder="None" aria-label="Rest between rounds, such as 90 sec or 2 min" value="${g.rest ? restText(g.rest) : ""}"></label>
       <button class="link" type="button" data-ungroup>Ungroup</button></div>
-      <ul class="rows" data-rows="exercises">${rows}</ul>${addLink("exercises")}</li>`;
+      <ul class="rows" data-rows="exercises">${rows}</ul>${addButton("exercises", `Add to ${g.type}`)}</li>`;
   };
-  // form: in the workout form the Add link is under each list, on the right.
-  const blockHtml = (id, entries, form) => `<div class="block" data-block="${id}">
-      <div class="block-head"><h5>${BLOCKS.find(([b]) => b === id)[1]}</h5>${form ? "" : addLink("exercises")}${id === "main" ? "" : `<button class="icon-btn" type="button" data-block-remove aria-label="Remove ${BLOCKS.find(([b]) => b === id)[1]}" title="Remove this block">${icon("close")}</button>`}</div>
+  const blockName = (id) => BLOCKS.find(([b]) => b === id)[1];
+  const blockHtml = (id, entries) => `<div class="block" data-block="${id}">
+      <div class="block-head"><h5>${blockName(id)}</h5>${id === "main" ? "" : `<button class="icon-btn" type="button" data-block-remove aria-label="Remove ${blockName(id)}" title="Remove this block">${icon("close")}</button>`}</div>
       <div class="row-table"><ul class="rows" data-rows="exercises">${entries.map((e) => (e.group ? groupHtml(e.group, e.items.map((i) => ROWS.exercises.html(i.x, i.tag)).join("")) : ROWS.exercises.html(e.x))).join("")}</ul><p class="none hint">${ROWS.exercises.none}</p>
-      <div class="row-foot"><div class="group-tools"><span class="hint">Tick two or more to group</span><button class="outline" type="button" data-group-as="superset" disabled>Superset</button><button class="outline" type="button" data-group-as="circuit" disabled>Circuit</button></div>${form ? addLink("exercises", "") : ""}</div></div></div>`;
+      <div class="group-tools" hidden><span class="hint">Tick two or more to group</span><button class="outline" type="button" data-group-as="superset">Superset</button><button class="outline" type="button" data-group-as="circuit">Circuit</button></div>
+      <div class="add-bar">${addButton("exercises")}${id === "main" ? `<button class="outline" type="button" data-block-menu>+ Add block${icon("chevron")}</button>` : ""}</div></div></div>`;
+  // form: the workout form in the library, which has its own name field and no tabs.
   const sessionHtml = (w, form) => {
     const blocks = w ? layoutOf(w) : [];
     const of = (id) => blocks.find((b) => b.id === id)?.entries;
     return `<div class="session" data-id="${w?.id ?? newId()}">
-      ${form ? "" : `<div class="session-head"><input class="workout-name" type="text" data-name maxlength="40" aria-label="Workout name" placeholder="Name, like AM Lift" value="${esc(w?.name ?? "")}">${addLink("exercises")}<button class="icon-btn" type="button" data-session-remove aria-label="Remove this session" title="Remove this session">${icon("close")}</button></div>`}
-      ${BLOCKS.filter(([id]) => id === "main" || of(id)).map(([id]) => blockHtml(id, of(id) ?? (form && !w ? [{}] : []), form)).join("")}
-      <div class="session-foot">${BLOCKS.filter(([id]) => id !== "main").map(([id, label]) => `<button class="outline" type="button" data-block-add="${id}"${of(id) ? " hidden" : ""}>+ ${label}</button>`).join("")}</div></div>`;
+      ${form ? "" : `<input class="workout-name" type="text" data-name maxlength="40" aria-label="Session name" value="${esc(w?.name ?? "")}">`}
+      ${BLOCKS.filter(([id]) => id === "main" || of(id)).map(([id]) => blockHtml(id, of(id) ?? (form && !w ? [{}] : []))).join("")}</div>`;
+  };
+  // Draws the tabs above a day's sessions and shows one session. Without a name, a session goes by its number.
+  const syncTabs = (column, chosen) => {
+    const sessions = [...column.querySelectorAll(".session")];
+    const open = chosen ?? sessions.find((el) => !el.hidden) ?? sessions[0];
+    column.querySelector(".session-tabs").innerHTML = sessions.map((el, n) => {
+      const input = el.querySelector("[data-name]");
+      const name = esc(input.value.trim() || `Session ${n + 1}`);
+      input.placeholder = `Session ${n + 1}`;
+      el.hidden = el !== open;
+      return `<span class="session-tab${el === open ? " on" : ""}"><button type="button" data-session-tab="${el.dataset.id}" aria-pressed="${el === open}">${name}</button>${el === open ? `<button type="button" data-session-menu aria-label="Rename or delete ${name}" title="Rename or delete">${icon("more")}</button>` : ""}</span>`;
+    }).join("") + `<button class="session-new" type="button" data-session-add aria-label="Add session" title="Add another workout to this day">${icon("plus")}Session</button>`;
+  };
+  // A small menu under a button. choices: [label, what it does].
+  const openMenu = (button, choices) => {
+    const menu = document.createElement("div");
+    menu.className = "menu";
+    menu.popover = "auto";
+    menu.innerHTML = choices.map(([label]) => `<button type="button">${esc(label)}</button>`).join("");
+    (button.closest("dialog") ?? document.body).append(menu);
+    menu.addEventListener("toggle", (e) => { if (e.newState === "closed") menu.remove(); });
+    menu.addEventListener("keydown", (e) => { if (e.key === "Escape") e.stopPropagation(); }); // closes the menu, not the day
+    menu.addEventListener("click", (e) => {
+      const n = [...menu.children].indexOf(e.target.closest("button"));
+      if (n < 0) return;
+      menu.hidePopover();
+      choices[n][1]();
+    });
+    menu.showPopover();
+    const box = button.getBoundingClientRect();
+    menu.style.top = `${box.bottom + 4 + menu.offsetHeight > innerHeight ? box.top - 4 - menu.offsetHeight : box.bottom + 4}px`;
+    menu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - menu.offsetWidth - 8))}px`;
+    menu.firstElementChild.focus();
   };
 
   const readRow = (el, kind, ...more) => ROWS[kind].read((name) => el.querySelector(`[data-f="${name}"]`), "new" in el.dataset, el.dataset.id, ...more);
@@ -1482,7 +1669,7 @@
   const askRemove = (box, name, go) => {
     const count = [...box.querySelectorAll(".item-row")].filter((el) => readRow(el, "exercises")).length;
     if (!count) return go();
-    openSheet({ title: `Remove ${name}?`, submit: "Remove", small: true, danger: true, body: `<p>This takes out ${plural(count, "exercise")}.</p>`, onSubmit: () => { go(); } });
+    openSheet({ title: `Remove ${name}?`, submit: "Remove", small: true, danger: true, body: `<p>This takes out ${plural(count, "exercise")}.</p>`, onSubmit: () => { queueMicrotask(go); } }); // once the dialog has closed, so focus can move
   };
   const ungroup = (group) => {
     const [rounds, rest] = ["rounds", "rest"].map((name) => group.querySelector(`[data-g="${name}"]`)?.value);
@@ -1517,16 +1704,38 @@
     };
     const picked = (block) => [...block.querySelectorAll("[data-pick]:checked")].map((box) => box.closest(".item-row")).filter((el) => !el.closest(".ex-group"));
     const syncPicks = () => root.querySelectorAll("[data-block]").forEach((block) => {
-      const few = picked(block).length < 2;
-      block.querySelectorAll("[data-group-as]").forEach((button) => { button.disabled = few; });
+      const { length } = picked(block);
+      block.querySelector(".group-tools").hidden = !length;
+      block.querySelectorAll("[data-group-as]").forEach((button) => { button.disabled = length < 2; });
     });
+    const groupRows = (rows, type) => {
+      const value = (name) => rows.map((el) => el.querySelector(`[data-f="${name}"]`).value).find(Boolean);
+      rows[0].insertAdjacentHTML("beforebegin", groupHtml({ id: newId(), type, rounds: Number(value("sets")) || 3, rest: readRest(value("rest") ?? "") || null }, ""));
+      const group = rows[0].previousElementSibling;
+      rows.forEach((el) => { el.querySelector("[data-pick]").checked = false; group.querySelector("[data-rows]").append(el); });
+      done(group.querySelector('[data-g="rest"]'));
+    };
+    // Warm-up goes to the top and Cool-down to the bottom. A superset or circuit takes the ticked exercises, or starts with two empty ones.
+    const addBlock = (session, type) => {
+      const main = session.querySelector('[data-block="main"]');
+      if (type === "warmup" || type === "cooldown") {
+        main.insertAdjacentHTML(type === "warmup" ? "beforebegin" : "afterend", blockHtml(type, [{}]));
+        return done(session.querySelector(`[data-block="${type}"] [data-f="exercise"]`));
+      }
+      const ticked = [...session.querySelectorAll("[data-block]")].map(picked).find((rows) => rows.length > 1);
+      if (ticked) return groupRows(ticked, type);
+      const list = main.querySelector("[data-rows]");
+      list.insertAdjacentHTML("beforeend", groupHtml({ id: newId(), type, rounds: 3, rest: 60 }, ROWS.exercises.html().repeat(2)));
+      list.lastElementChild.querySelectorAll(".item-row").forEach((el) => { el.dataset.id = newId(); });
+      done(list.lastElementChild.querySelector('[data-f="exercise"]'));
+    };
     root.addEventListener("click", (e) => {
       const hit = (name) => e.target.closest(`[data-${name}]`);
       const add = hit("add");
       if (add) {
         const kind = add.dataset.add;
         const list = kind !== "exercises" ? add.closest("section, form").querySelector(`[data-rows="${kind}"]`)
-          : (add.closest(".ex-group") ?? add.closest("[data-block]") ?? add.closest(".session, section, form").querySelector('[data-block="main"]')).querySelector("[data-rows]");
+          : add.closest(".ex-group, [data-block]").querySelector("[data-rows]");
         list.insertAdjacentHTML("beforeend", ROWS[kind].html());
         relabel(root);
         list.lastElementChild.querySelector({ exercises: '[data-f="exercise"]', meals: '[data-f="food"]' }[kind] ?? "[data-f]").focus();
@@ -1543,41 +1752,51 @@
         note.hidden = false;
         note.focus();
       } else if (hit("group-as")) {
-        const rows = picked(hit("group-as").closest("[data-block]"));
-        const type = hit("group-as").dataset.groupAs;
-        const value = (name) => rows.map((el) => el.querySelector(`[data-f="${name}"]`).value).find(Boolean);
-        rows[0].insertAdjacentHTML("beforebegin", groupHtml({ id: newId(), type, rounds: Number(value("sets")) || 3, rest: readRest(value("rest") ?? "") || null }, ""));
-        const group = rows[0].previousElementSibling;
-        rows.forEach((el) => { el.querySelector("[data-pick]").checked = false; group.querySelector("[data-rows]").append(el); });
-        done(group.querySelector('[data-g="rest"]'));
+        groupRows(picked(hit("group-as").closest("[data-block]")), hit("group-as").dataset.groupAs);
       } else if (hit("ungroup")) {
         const first = e.target.closest(".ex-group").querySelector('[data-f="exercise"]');
         ungroup(e.target.closest(".ex-group"));
         done(first);
-      } else if (hit("block-add")) {
+      } else if (hit("block-menu")) {
         const session = e.target.closest(".session");
-        const { blockAdd } = hit("block-add").dataset;
-        session.querySelector('[data-block="main"]').insertAdjacentHTML(blockAdd === "warmup" ? "beforebegin" : "afterend", blockHtml(blockAdd, [{}], !!e.target.closest(".sheet")));
-        hit("block-add").hidden = true;
-        done(session.querySelector(`[data-block="${blockAdd}"] [data-f="exercise"]`));
+        const free = BLOCKS.filter(([id]) => id !== "main" && !session.querySelector(`[data-block="${id}"]`));
+        openMenu(hit("block-menu"), [...free, ["superset", "Superset"], ["circuit", "Circuit"]].map(([id, label]) => [label, () => addBlock(session, id)]));
       } else if (hit("block-remove")) {
         const block = e.target.closest("[data-block]");
-        const button = block.closest(".session").querySelector(`[data-block-add="${block.dataset.block}"]`);
-        askRemove(block, BLOCKS.find(([id]) => id === block.dataset.block)[1], () => { block.remove(); button.hidden = false; done(button); });
+        const session = block.closest(".session");
+        askRemove(block, blockName(block.dataset.block), () => { block.remove(); done(session.querySelector("[data-block-menu]")); });
+      } else if (hit("session-tab")) {
+        const column = e.target.closest(".col-body");
+        const id = hit("session-tab").dataset.sessionTab;
+        syncTabs(column, [...column.querySelectorAll(".session")].find((el) => el.dataset.id === id));
+        column.querySelector('[data-session-tab][aria-pressed="true"]').focus();
       } else if (hit("session-add")) {
-        const list = e.target.closest("section").querySelector(".sessions");
+        const column = e.target.closest(".col-body");
+        const list = column.querySelector(".sessions");
         list.insertAdjacentHTML("beforeend", sessionHtml());
+        syncTabs(column, list.lastElementChild);
         done(list.lastElementChild.querySelector("[data-name]"));
-      } else if (hit("session-remove")) {
-        const session = e.target.closest(".session");
-        const list = session.parentElement;
-        askRemove(session, session.querySelector("[data-name]").value.trim() || "this session", () => { session.remove(); done(list.querySelector("[data-name]")); });
+      } else if (hit("session-menu")) {
+        const column = e.target.closest(".col-body");
+        const session = column.querySelector(".session:not([hidden])");
+        const input = session.querySelector("[data-name]");
+        openMenu(hit("session-menu"), [
+          ["Rename", () => { input.focus(); input.select(); }],
+          ["Delete", () => askRemove(session, input.value.trim() || input.placeholder, () => {
+            const next = session.previousElementSibling ?? session.nextElementSibling;
+            session.remove();
+            if (!next) column.querySelector(".sessions").innerHTML = sessionHtml(); // a day always has one to fill in
+            syncTabs(column, next);
+            done(column.querySelector('[data-session-tab][aria-pressed="true"]'));
+          })]
+        ]);
       }
     });
     root.addEventListener("input", (e) => {
       if (e.target.matches("[data-pick]")) return syncPicks();
       if (e.target.matches('[data-f="unit"], [data-f="loadUnit"]')) syncUnit(e.target);
-      if (e.target.closest(".item-row, .group-head, .session-head")) changed(e.target);
+      if (e.target.matches("[data-name]")) syncTabs(e.target.closest(".col-body"));
+      if (e.target.closest(".item-row, .group-head, [data-name]")) changed(e.target);
     });
     const movable = (grip) => grip.closest(".item-row, .ex-group");
     root.addEventListener("keydown", (e) => {
@@ -1777,7 +1996,7 @@
     const blank = [undefined];
 
     const rowsForm = (kind, key, items, missing, note = "") => ({
-      html: rowList(kind, items, `${note}${addLink(kind, "")}`),
+      html: rowList(kind, items, note),
       read: (form) => {
         const { items: rows, error } = readRows(form, kind);
         return error ? { error } : rows.length ? { [key]: rows } : { error: missing };
@@ -2046,8 +2265,7 @@
       return [...old, ...freshIds(added, taken).map((w) => ({ ...w, exercises: freshIds(w.exercises, taken) }))];
     };
     // A day with an item from the library or the clipboard added to it.
-    // join: a session is waiting to be filled in, so a workout goes there instead of replacing the one there is.
-    const withItem = (old, item, join = false) => {
+    const withItem = (old, item) => {
       const library = getLibrary();
       if (item.kind === "copy") return clone(item.day);
       const day = clone(old) ?? emptyDay();
@@ -2055,7 +2273,7 @@
       else if (item.kind === "workouts") {
         const added = [clone(find(library.workouts, item.id))];
         day.rest = false;
-        day.sessions = join || day.sessions.length > 1 ? addSessions(day.sessions, added) : added;
+        day.sessions = day.sessions.length > 1 ? addSessions(day.sessions, added) : added;
       }
       else if (item.kind === "meals") day.meals = addMeals(day.meals, clone(find(library.meals, item.id)));
       else day.tasks = addTasks(day.tasks, clone(find(library.tasks, item.id)));
@@ -2064,16 +2282,69 @@
     const apply = (i, item) => {
       // The day in the editor only changes through its draft.
       if (i === openDay) {
-        const draft = readDraft(true);
+        if (["workouts", "meals", "tasks"].includes(item.kind)) return addToEditor(item);
+        const draft = readDraft();
         if (!draft) return false;
-        const filled = draft.day?.sessions.length ?? 0;
-        drawDraft(withItem(draft.day, item, filled > 0 && $("dayEditor").querySelectorAll(".session").length > filled));
+        drawDraft(withItem(draft.day, item));
       } else {
         if (!commit((p) => { p.days[i] = withItem(p.days[i], item); })) return false;
         focusDay(i);
       }
       if (["workouts", "meals", "tasks"].includes(item.kind)) countUse(item.id);
       return true;
+    };
+    // Puts a copy of a library item in the matching column of the open day. Everything already typed there stays.
+    const addToEditor = ({ kind, id }) => {
+      const library = getLibrary();
+      const t = clone(find(library[kind], id));
+      if (!t) return false;
+      if (!isForm()) { editPast = true; render(); } // a past day was showing results
+      const box = $("dayEditor");
+      const idsOf = (rows) => rows.map((el) => ({ id: el.dataset.id }));
+      const show = (added) => {
+        draftChanged();
+        added.forEach((el) => el.classList.add("added"));
+        added[0].scrollIntoView({ block: "nearest" });
+        countUse(id);
+      };
+      if (kind !== "workouts") {
+        const list = box.querySelector(`[data-rows="${kind}"]`);
+        const typed = [...list.children].map((el) => el.querySelector('[data-f="text"]')?.value ?? "");
+        const items = kind === "meals" ? t.items : t.tasks.filter((x) => !typed.some((said) => sameName(said, x.text)));
+        if (!items.length) {
+          box.querySelector(".draft-state").textContent = "This day already has those tasks"; // beside Save, where a toast would cover the buttons
+          return;
+        }
+        [...list.children].filter((el) => !readRow(el, kind)).forEach((el) => el.remove()); // rows nobody filled in
+        const rows = [...list.children];
+        // Meals go in the order of the day, after any with the same name. Tasks go last.
+        const slot = (label) => DAY_TAGS.indexOf(label) + 1 || 9;
+        return show(freshIds(items, idsOf(rows)).map((x) => {
+          const later = kind === "meals" && [...list.children].find((el) => slot(el.querySelector('[data-f="label"]').value.trim()) > slot(x.label));
+          if (later) later.insertAdjacentHTML("beforebegin", ROWS[kind].html(x));
+          else list.insertAdjacentHTML("beforeend", ROWS[kind].html(x));
+          return later ? later.previousElementSibling : list.lastElementChild;
+        }));
+      }
+      const session = box.querySelector(".session:not([hidden])");
+      const input = session.querySelector("[data-name]");
+      const name = input.value.trim();
+      const fill = () => {
+        const others = idsOf([...box.querySelectorAll(".item-row.exercises")].filter((el) => !session.contains(el)));
+        // A name the coach made up stays. One that came with another library workout doesn't fit anymore.
+        const rename = !name || /^Session \d+$/.test(name) || library.workouts.some((w) => sameName(w.name, name));
+        const at = [...session.parentElement.children].indexOf(session);
+        const list = session.parentElement;
+        session.outerHTML = sessionHtml({ id: session.dataset.id, name: rename ? t.name : name, exercises: freshIds(t.exercises, others), groups: t.groups });
+        syncTabs(list.closest(".col-body"), list.children[at]);
+        show([...list.children[at].querySelectorAll(".item-row")]);
+      };
+      if (![...session.querySelectorAll(".item-row")].some((el) => readRow(el, "exercises"))) return fill();
+      openSheet({
+        title: `Replace the exercises in ${name || input.placeholder}?`, submit: "Replace", cancel: "Cancel", small: true,
+        body: `<p>${esc(t.name)} takes their place. To keep both, add a session first.</p>`,
+        onSubmit: () => { fill(); }
+      });
     };
     const focusDay = (i) => weeksBox.querySelector(`.day[data-i="${i}"] .day-main`)?.focus({ preventScroll: true });
 
@@ -2263,12 +2534,18 @@
       draw();
       changed?.();
     }
-    // Remembers how far each column of the open day is scrolled. The function it returns puts them back after a redraw.
+    // Remembers how far each column of the open day is scrolled and which session shows. The function it returns puts them back after a redraw.
     function columnScroll() {
       const columns = () => [...($("dayEditor")?.querySelectorAll(".col-body") ?? [])];
       const day = $("dayEditor")?.dataset.i;
       const tops = columns().map((el) => el.scrollTop);
-      return () => { if ($("dayEditor")?.dataset.i === day) columns().forEach((el, n) => { el.scrollTop = tops[n] ?? 0; }); };
+      const session = () => [...($("dayEditor")?.querySelectorAll(".session") ?? [])];
+      const shown = session().find((el) => !el.hidden)?.dataset.id;
+      return () => {
+        const [training] = columns();
+        if (training) syncTabs(training, session().find((el) => el.dataset.id === shown));
+        if ($("dayEditor")?.dataset.i === day) columns().forEach((el, n) => { el.scrollTop = tops[n] ?? 0; });
+      };
     }
     function draw() {
       if (fixed && !findClient(client.id)) return; // deleted in another tab; the profile page moves on
@@ -2330,16 +2607,16 @@
     // Copies one section to other days.
     const copyIcon = (key) => `<button class="icon-btn copy-section" type="button" data-do="copy-${key}" aria-label="Copy ${SECTIONS[key].name} to other days" title="Copy ${SECTIONS[key].name} to other days">${icon("copy")}</button>`;
     const formHtml = (day) => {
-      const title = (key, pillar, symbol, kind, more = "") => `<div class="sec-head"><h4 class="p-${pillar}">${icon(symbol)}${SECTIONS[key].title}</h4>${addLink(kind)}${copyIcon(key)}${more}</div>`;
+      const title = (key, pillar, symbol, more = "") => `<div class="sec-head"><h4 class="p-${pillar}">${icon(symbol)}${SECTIONS[key].title}</h4>${copyIcon(key)}${more}</div>`;
       const sessions = day?.sessions.length ? day.sessions : [null];
       const macros = `<span class="hint" data-macros>${day?.meals ? macroText(mealTotals(day.meals.items)) : ""}</span>`;
-      const column = (name, head, body) => `<section class="col ${name}">${head}<div class="col-body">${body}</div></section>`;
+      const column = (name, head, body) => `<section class="col ${name} p-${name}">${head}<div class="col-body">${body}</div></section>`;
       return `<div class="editor-cols form">
-        ${column("training", title("sessions", "training", "train", "exercises"), `${day?.rest ? '<p class="hint">Rest day. Adding an exercise turns it into a training day.</p>' : ""}
-          <div class="sessions">${sessions.map((w) => sessionHtml(w)).join("")}</div>
-          <button class="outline" type="button" data-session-add>+ Add session</button>`)}
-        ${column("nutrition", title("meals", "nutrition", "eat", "meals", macros), rowList("meals", day?.meals?.items ?? []))}
-        ${column("tasks", title("tasks", "tasks", "tasks", "tasks"), rowList("tasks", day?.tasks?.tasks ?? []))}
+        ${column("training", title("sessions", "training", "train"), `${day?.rest ? '<p class="hint">Rest day. Adding an exercise turns it into a training day.</p>' : ""}
+          <div class="session-tabs" role="group" aria-label="Sessions"></div>
+          <div class="sessions">${sessions.map((w) => sessionHtml(w)).join("")}</div>`)}
+        ${column("nutrition", title("meals", "nutrition", "eat", macros), rowList("meals", day?.meals?.items ?? []))}
+        ${column("tasks", title("tasks", "tasks", "tasks"), rowList("tasks", day?.tasks?.tasks ?? []))}
       </div><p class="error" role="alert"></p>`;
     };
 
@@ -2368,8 +2645,8 @@
       return JSON.stringify([!sessions.length && box.dataset.rest === "true", sessions, rows]);
     };
 
-    // The sessions in the form. filling: an empty session is about to get a workout, so it isn't a mistake.
-    const readSessions = (box, filling = false) => {
+    // The sessions in the form.
+    const readSessions = (box) => {
       const boxes = [...box.querySelectorAll(".session")];
       const sessions = [];
       let problem = null;
@@ -2378,22 +2655,28 @@
         const input = el.querySelector("[data-name]");
         const name = input.value.trim();
         problem ??= error;
-        if (exercises.length) return sessions.push({ id: el.dataset.id, name: name || (boxes.length > 1 ? `Session ${n + 1}` : "Workout"), exercises, groups });
-        if (error || !name || boxes.length === 1 || filling) return;
+        if (exercises.length) return sessions.push({ id: el.dataset.id, name: name || `Session ${n + 1}`, exercises, groups });
+        if (error || !name || boxes.length === 1) return;
         input.setAttribute("aria-invalid", "true");
-        problem ??= `Add an exercise to ${name}, or remove that session.`;
+        problem ??= `Add an exercise to ${name}, or delete that session.`;
       });
       return { sessions, error: problem };
     };
     // Reads the form into a day. Returns null, with the problem shown, if something needs fixing.
-    const readDraft = (filling) => {
+    const readDraft = () => {
       if (!isForm()) return { day: clone(program().days[openDay]) };
       const box = $("dayEditor");
-      const training = readSessions(box, filling);
+      const training = readSessions(box);
       const [meals, tasks] = ["meals", "tasks"].map((kind) => readRows(box, kind));
       const error = training.error ?? meals.error ?? tasks.error;
       box.querySelector(".error").textContent = error ?? "";
-      if (error) { box.querySelector("[aria-invalid]").focus(); return null; }
+      if (error) {
+        const wrong = box.querySelector("[aria-invalid]");
+        const session = wrong.closest(".session");
+        if (session) syncTabs(session.closest(".col-body"), session); // it may be on another tab
+        wrong.focus();
+        return null;
+      }
       const day = {
         rest: !training.sessions.length && box.dataset.rest === "true",
         sessions: training.sessions,
@@ -2479,6 +2762,13 @@
     window.addEventListener("beforeunload", (e) => { if (dirty || unsaved()) e.preventDefault(); });
 
     wireRows(weeksBox, draftChanged);
+    // A field at the very edge of a column moves in a little, so its whole focus outline shows.
+    weeksBox.addEventListener("focusin", (e) => {
+      const column = e.target.closest(".col-body");
+      if (!column || !e.target.matches(":focus-visible")) return;
+      const [field, edge] = [e.target, column].map((el) => el.getBoundingClientRect());
+      column.scrollTop += Math.min(0, field.top - 8 - edge.top) || Math.max(0, field.bottom + 8 - edge.bottom);
+    });
 
 
     const showDay = (i) => {
@@ -2840,8 +3130,9 @@
         const star = favorites.includes(t.id);
         return `<div class="tpl${open ? " open" : ""}${brush?.kind === type && brush.id === t.id ? " picked" : ""}" draggable="true" data-kind="${type}" data-id="${t.id}" data-name="${esc(t.name)}">
           <div class="tpl-row"><button class="tpl-main" type="button" aria-expanded="${open}"><b>${esc(t.name)}</b><small>${esc(meta)}</small></button>
-          ${type === "rest" ? "" : `<button class="icon-btn tpl-more" type="button" popovertarget="libMenu" data-more aria-label="More actions for ${esc(t.name)}">${icon("more")}</button>
-          <button class="icon-btn tpl-star" type="button" data-star aria-pressed="${star}" aria-label="Favorite ${esc(t.name)}" title="${star ? "Remove from favorites" : "Add to favorites"}">${icon("star")}</button>`}</div>
+          ${type === "rest" ? "" : `<button class="icon-btn tpl-more" type="button" popovertarget="libMenu" data-more aria-label="More actions for ${esc(t.name)}">${icon("more")}</button>`}
+          <button class="icon-btn tpl-add" type="button" data-quick aria-label="Add ${esc(t.name)} to a day" title="Add to the open day">${icon("plus")}</button>
+          ${type === "rest" ? "" : `<button class="icon-btn tpl-star" type="button" data-star aria-pressed="${star}" aria-label="Favorite ${esc(t.name)}" title="${star ? "Remove from favorites" : "Add to favorites"}">${icon("star")}</button>`}</div>
           ${open ? `<div class="tpl-detail">${detail}<button class="btn quiet wide" type="button" data-place>${addHtml()}</button></div>` : ""}</div>`;
       };
       const rows = (list) => list.map((t) => row(tab, t, metaOf(tab, t), detailOf(tab, t))).join("");
@@ -2899,10 +3190,10 @@
     });
 
     // Adds to the day that is open in the editor. With none open, the next days clicked get the item.
-    const addItem = (item) => {
+    const addItem = (item, control) => {
       if (openDay === null) {
         setBrush(brush?.kind === item.kind && brush.id === item.id ? null : item);
-        rowOf(item.id)?.querySelector("[data-place]")?.focus({ preventScroll: true });
+        rowOf(item.id)?.querySelector(control)?.focus({ preventScroll: true });
       } else apply(openDay, item); // the editor shows it as an unsaved change
       if (narrow.matches && (brush || openDay !== null)) setDrawer(false); // the drawer covers the days on a phone
     };
@@ -2913,7 +3204,7 @@
       if (!el) return;
       const { id } = el.dataset;
       if (e.target.closest("[data-more]")) { menuFor = id; return; } // the button itself opens the menu
-      if (e.target.closest("[data-place]")) return addItem(itemOf(el));
+      if (e.target.closest("[data-place], [data-quick]")) return addItem(itemOf(el), e.target.closest("[data-place]") ? "[data-place]" : "[data-quick]");
       if (e.target.closest("[data-star]")) {
         const list = getFavorites();
         save(KEYS.favorites, list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -2948,24 +3239,31 @@
       dragging = itemOf(el);
       e.dataTransfer.effectAllowed = "copy";
       e.dataTransfer.setData("text/plain", dragging.name);
+      weeksBox.dataset.dragging = dragging.kind; // lights up the column that takes it
     });
+    const COLUMN = { workouts: ".training", rest: ".training", meals: ".nutrition", tasks: ".col.tasks" };
+    // Where a dragged item can go: any day, or its own column of the open day.
+    const dropAt = (e) => (dragging ? e.target.closest(".day") ?? e.target.closest(".form .col")?.closest(COLUMN[dragging.kind]) : null);
     const clearOver = () => weeksBox.querySelectorAll(".over").forEach((el) => el.classList.remove("over"));
-    document.addEventListener("dragend", () => { dragging = null; clearOver(); });
+    const endDrag = () => { dragging = null; delete weeksBox.dataset.dragging; clearOver(); };
+    document.addEventListener("dragend", endDrag);
     weeksBox.addEventListener("dragover", (e) => {
-      const day = dragging && e.target.closest(".day");
-      if (!day?.classList.contains("over")) clearOver();
-      if (!day) return;
+      const target = dropAt(e);
+      if (!target?.classList.contains("over")) clearOver();
+      if (!target && !(dragging && e.target.closest(".editor"))) return;
+      // Anywhere else in the editor is refused, also the text boxes, which would take the item's name.
       e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
-      day.classList.add("over");
+      e.dataTransfer.dropEffect = target ? "copy" : "none";
+      target?.classList.add("over");
     });
     weeksBox.addEventListener("dragleave", (e) => { if (!weeksBox.contains(e.relatedTarget)) clearOver(); });
     weeksBox.addEventListener("drop", (e) => {
-      const day = dragging && e.target.closest(".day");
-      if (!day) return;
+      if (!dragging) return;
       e.preventDefault();
-      apply(Number(day.dataset.i), dragging);
-      dragging = null;
+      const target = dropAt(e);
+      const item = dragging;
+      endDrag();
+      if (target) apply(target.matches(".day") ? Number(target.dataset.i) : openDay, item);
     });
 
     /* ----- Weeks and days ----- */
