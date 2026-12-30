@@ -22,7 +22,8 @@
   const today = () => toKey(new Date());
   const addDays = (key, n) => { const d = toDate(key); d.setDate(d.getDate() + n); return toKey(d); };
   const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
-  const monday = () => addDays(today(), -((new Date().getDay() + 6) % 7));
+  const mondayOf = (key) => addDays(key, -((toDate(key).getDay() + 6) % 7));
+  const monday = () => mondayOf(today());
   const fmt = (key, options) => toDate(key).toLocaleDateString("en-US", options);
   const shortDate = (key) => fmt(key, { month: "short", day: "numeric" });
   const dayDate = (key) => fmt(key, { weekday: "short", month: "short", day: "numeric" });
@@ -73,12 +74,6 @@
   const taskList = (id, name, rows) => ({ id, name, tasks: rows.map((text, i) => ({ id: `${id}-${i}`, text })) });
 
   const SEED_LIBRARY = {
-    days: [
-      { id: "d-strength", name: "Strength day", workout: "w-lower-a", meals: "m-training", tasks: "t-basics" },
-      { id: "d-full", name: "Full body day", workout: "w-full-a", meals: "m-lean", tasks: "t-basics" },
-      { id: "d-run", name: "Run day", workout: "w-easy-run", meals: "m-runner", tasks: "t-basics" },
-      { id: "d-recovery", name: "Recovery day", workout: "rest", meals: "m-lean", tasks: "t-recovery" }
-    ],
     workouts: [
       workout("w-lower-a", "Lower Body A", [["Back squat", 4, 6, 155], ["Romanian deadlift", 3, 8, 135], ["Walking lunge", 3, 12, 25], ["Plank", 3, "45 sec", null]]),
       workout("w-lower-b", "Lower Body B", [["Deadlift", 4, 5, 205], ["Leg press", 3, 10, 230], ["Hamstring curl", 3, 12, 70], ["Calf raise", 3, 15, 90]]),
@@ -188,7 +183,7 @@
 
   /* ================= Storage ================= */
 
-  const KEYS = { programs: "riup.programs", library: "riup.library", starters: "riup.starters", log: "riup.log", moods: "riup.moods", messages: "riup.messages", invites: "riup.invites", history: "riup.inviteHistory", read: "riup.read", frozen: "riup.scores", planning: "riup.planning", archived: "riup.archived", deleted: "riup.deleted", past: "riup.pastPrograms" };
+  const KEYS = { programs: "riup.programs", library: "riup.library", starters: "riup.starters", log: "riup.log", moods: "riup.moods", messages: "riup.messages", invites: "riup.invites", history: "riup.inviteHistory", read: "riup.read", frozen: "riup.scores", archived: "riup.archived", deleted: "riup.deleted", past: "riup.pastPrograms" };
 
   const load = (key, fallback) => {
     try {
@@ -235,7 +230,8 @@
     return save(KEYS.starters, saved);
   };
   const dropTemplate = (id) => (find(SEED_STARTERS, id) ? putTemplate({ id, deleted: true }) : save(KEYS.starters, load(KEYS.starters, []).filter((t) => t.id !== id)));
-  const templateNameTaken = (name, id) => getStarters().some((t) => t.id !== id && t.name.toLowerCase() === name.toLowerCase());
+  const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const templateNameTaken = (name) => getStarters().some((t) => sameName(t.name, name));
 
   // Until a coach edits it, a sample client's program is placed relative to today so the demo never goes stale.
   const getProgram = (client) => {
@@ -269,7 +265,6 @@
       const data = load(key, null);
       if (data) save(key, Object.fromEntries(Object.entries(data).filter(([id]) => id !== client.id && !id.endsWith(`|${client.id}`))));
     });
-    if (load(KEYS.planning, "") === client.id) localStorage.removeItem(KEYS.planning);
     return true;
   };
 
@@ -340,12 +335,6 @@
     const checks = getChecks(client, date, day);
     const ids = idsBy(day);
     return { training: percentOf(ids.training, checks), nutrition: percentOf(ids.nutrition, checks), tasks: percentOf(ids.tasks, checks), overall: percentOf(idsOf(day), checks) };
-  };
-
-  const progress = (client) => {
-    const ids = idsOf(dayOn(client, today()));
-    const checks = getChecks(client);
-    return { total: ids.length, done: ids.filter((id) => checks.includes(id)).length, percent: percentOf(ids, checks) };
   };
 
   // Seven values, oldest first, ending today. A null is a day with nothing planned.
@@ -428,10 +417,38 @@
     return [days[i].workout.name, i === now ? "today" : i === now + 1 ? "tomorrow" : i - now < 7 ? fmt(date, { weekday: "long" }) : shortDate(date)];
   };
 
+  // Weeks run Monday to Sunday. A program that begins mid-week keeps its real first day in "first".
+  const dayOne = (p) => p.first ?? p.start;
+  const rangeOf = (p) => `${shortDate(dayOne(p))} to ${shortDate(addDays(p.start, p.weeks * 7 - 1))}`;
+  // Puts a week-by-week plan on the calendar from a date on. Days of week 1 before that date are left out.
+  const onCalendar = ({ weeks, days }, from) => {
+    const start = mondayOf(from);
+    const skip = daysBetween(start, from);
+    return { weeks, start, first: skip ? from : undefined, days: days.map((d, i) => (i < skip ? null : clone(d))) };
+  };
+  // A replaced program stays in the client's check-in history, up to the day the new one takes over.
+  const keepOld = (client, old, start) => {
+    if ((old.since ?? old.start) >= today() || old.start >= today()) return false;
+    return keepProgram(client, old, [start > today() ? addDays(today(), 1) : today(), addDays(old.start, old.days.length)].sort()[0]);
+  };
+  // Gives a client a copy of a program. Returns a function that takes it back, or null if it couldn't be saved.
+  const giveProgram = (client, program, from) => {
+    const old = getProgram(client);
+    freezeWeek(client);
+    if (!saveProgram(client, { name: program.name, ...onCalendar(program, from), since: today() })) return null;
+    const kept = keepOld(client, old, from);
+    return () => { saveProgram(client, old); if (kept) dropKept(client); };
+  };
+
+  const nextHtml = (client) => {
+    const next = nextUp(client);
+    return next ? `${esc(next[0])}, <span class="when">${next[1]}</span>` : '<span class="hint">Nothing planned</span>';
+  };
+
   // Where a program is in its run, for example "Week 2 of 4".
   const placeOf = (p) => {
     const i = daysBetween(p.start, today());
-    return i < 0 ? "Not started yet" : i >= p.weeks * 7 ? "Finished" : `Week ${Math.floor(i / 7) + 1} of ${p.weeks}`;
+    return dayOne(p) > today() ? "Not started yet" : i >= p.weeks * 7 ? "Finished" : `Week ${Math.floor(i / 7) + 1} of ${p.weeks}`;
   };
   // The scores of the days that are over, for one week or the whole program.
   const pastScores = (client, p, from = 0, to = p.days.length) => p.days.slice(from, to).map((_, i) => addDays(p.start, from + i)).filter((date) => date < today()).map((date) => scoreDay(client, date, p));
@@ -444,11 +461,10 @@
   };
 
   const programText = (client) => {
-    const { name, start, weeks } = getProgram(client);
-    const i = daysBetween(start, today());
-    if (i < 0) return `${name}, starts ${shortDate(start)}`;
-    if (i >= weeks * 7) return `${name}, finished ${shortDate(addDays(start, weeks * 7 - 1))}`;
-    return `${name}, week ${Math.floor(i / 7) + 1} of ${weeks}`;
+    const p = getProgram(client);
+    const place = placeOf(p);
+    if (place === "Finished") return `${p.name}, finished ${shortDate(addDays(p.start, p.weeks * 7 - 1))}`;
+    return dayOne(p) > today() ? `${p.name}, starts ${shortDate(dayOne(p))}` : `${p.name}, ${place.toLowerCase()}`;
   };
 
   /* ================= Shared interface ================= */
@@ -484,7 +500,7 @@
     dialog.innerHTML = `<form novalidate>
       <header><h2 id="sheetTitle">${esc(title)}</h2><button class="icon-btn" type="button" data-close aria-label="Close">${icon("close")}</button></header>
       <div class="sheet-body">${body}</div>
-      <footer><p class="error" role="alert"></p><div class="actions"><button class="btn quiet" type="button" data-close>${esc(cancel)}</button><button class="btn${danger ? " danger" : ""}" type="submit">${esc(submit)}</button></div></footer>
+      <footer><p class="error" role="alert"></p><div class="actions"><button class="btn quiet" type="button" data-close>${esc(cancel)}</button><button class="btn${danger ? " final" : ""}" type="submit">${esc(submit)}</button></div></footer>
     </form>`;
     document.body.append(dialog);
     const form = dialog.querySelector("form");
@@ -509,16 +525,13 @@
   }
   const invalid = (input, message) => { input.setAttribute("aria-invalid", "true"); return message; };
 
-  const toneOf = (value) => (value === null ? "" : value >= 80 ? "good" : value >= 50 ? "fair" : "poor");
-  // A small bar for one pillar: green from 80%, yellow from 50%, red below. The number is always beside it.
-  const pillarBar = ([key, label, symbol], value, showLabel, empty = "None") => {
-    return `<span class="pillar ${toneOf(value)}" title="${label}">${icon(symbol)}<span class="${showLabel ? "pillar-name" : "visually-hidden"}">${label}</span><span class="pillar-bar" aria-hidden="true"><i style="width:${value ?? 0}%"></i></span><span class="pillar-value">${value === null ? empty : `${value}%`}</span></span>`;
-  };
+  // A small bar for one pillar, in that pillar's color. The number is always beside it.
+  const pillarBar = ([key, label, symbol], value, showLabel, empty = "None") => `<span class="pillar p-${key}" title="${label}">${icon(symbol)}<span class="${showLabel ? "pillar-name" : "visually-hidden"}">${label}</span><span class="pillar-bar" aria-hidden="true"><i style="width:${value ?? 0}%"></i></span><span class="pillar-value">${value === null ? empty : `${value}%`}</span></span>`;
 
-  // The same score as a colored dot. The number is in the tooltip and read out by screen readers.
+  // The same score as a dot that fills up from the bottom. The number is in the tooltip and read out by screen readers.
   const pillarDot = ([key, label], value) => {
     const said = `${label} ${value === null ? "none" : `${value}%`}`;
-    return `<span class="dot ${toneOf(value)}" title="${said}"><span class="visually-hidden">${said}</span></span>`;
+    return `<span class="dot p-${key}" style="--fill:${value ?? 0}%" title="${said}"><span class="visually-hidden">${said}</span></span>`;
   };
 
   const bubbles = (client, messages) => messages.map((m) => `<li${m.from === "coach" ? ' class="coach-msg"' : ""}><span class="visually-hidden">${m.from === "coach" ? "You" : esc(firstName(client))}: </span>${esc(m.text)}<time>${ago(m.at)}</time></li>`).join("");
@@ -601,7 +614,7 @@
   const menuHtml = (client) => `<button class="icon-btn" type="button" popovertarget="clientMenu" aria-label="More actions for ${esc(client.name)}">${icon("more")}</button>
           <div class="menu" id="clientMenu" popover>
             <button type="button" data-menu="archive">${isArchived(client) ? "Restore client" : "Archive client"}</button>
-            <button class="risk" type="button" data-menu="delete">Delete client</button>
+            <button type="button" data-menu="delete">Delete client</button>
           </div>`;
   // archived runs after either change and again after Undo; deleted runs once the client is gone.
   function wireMenu(root, getClient, { archived, deleted }) {
@@ -648,7 +661,6 @@
   function initShell() {
     showUnread();
     window.addEventListener("storage", showUnread);
-    if ($("todayDate")) $("todayDate").textContent = fmt(today(), { weekday: "long", month: "long", day: "numeric" });
 
     document.querySelectorAll("[data-reset]").forEach((button) => button.addEventListener("click", () => leaveGuard(() => {
       if (!confirm("Reset everything? This clears programs, templates, check-offs, messages and invites saved in this browser.")) return;
@@ -658,53 +670,6 @@
     document.addEventListener("click", (e) => {
       document.querySelectorAll("details.coach[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
     });
-
-    // Client search in the top bar. The Clients page has its own, which filters the table instead.
-    const input = $("clientSearch");
-    if (!input) return;
-    const list = $("searchResults");
-    let matches = [];
-    let active = 0;
-    const close = () => {
-      list.hidden = true;
-      input.setAttribute("aria-expanded", "false");
-      input.removeAttribute("aria-activedescendant");
-    };
-    const draw = () => {
-      const query = input.value.trim().toLowerCase();
-      if (!query) return close();
-      matches = activeClients().filter((c) => c.name.toLowerCase().includes(query));
-      active = Math.min(active, Math.max(matches.length - 1, 0));
-      list.innerHTML = matches.map((c, i) => `<li role="option" id="match-${i}" data-id="${c.id}" aria-selected="${i === active}">${esc(c.name)}<small>${esc(programText(c))}</small></li>`).join("")
-        || `<li class="none" role="option" aria-disabled="true" aria-selected="false">No client matches "${esc(input.value.trim())}"</li>`;
-      list.hidden = false;
-      input.setAttribute("aria-expanded", "true");
-      if (matches.length) input.setAttribute("aria-activedescendant", `match-${active}`);
-      else input.removeAttribute("aria-activedescendant");
-    };
-    const choose = (id) => {
-      input.value = "";
-      close();
-      leaveGuard(() => { location.href = `client.html?id=${id}`; });
-    };
-    input.addEventListener("input", () => { active = 0; draw(); });
-    input.addEventListener("focus", draw);
-    input.addEventListener("blur", close);
-    input.addEventListener("keydown", (e) => {
-      if (list.hidden) return;
-      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && matches.length) {
-        e.preventDefault();
-        active = (active + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length;
-        draw();
-      } else if (e.key === "Enter" && matches[active]) {
-        e.preventDefault();
-        choose(matches[active].id);
-      } else if (e.key === "Escape") {
-        close();
-      }
-    });
-    list.addEventListener("pointerdown", (e) => e.preventDefault()); // keep focus so blur doesn't close it first
-    list.addEventListener("click", (e) => { const li = e.target.closest("[data-id]"); if (li) choose(li.dataset.id); });
   }
 
   // Redraw when another tab saves something, or when the back button restores a cached page.
@@ -725,23 +690,52 @@
     return `<svg class="spark" viewBox="0 0 92 30" role="img" aria-label="${label}"><title>${label}</title><path d="${d}"/>${end < 0 ? "" : `<circle cx="${x(end)}" cy="${y(values[end])}" r="5"/>`}</svg>`;
   }
 
-  // The client table, on the dashboard and the Clients page. There a name opens the side panel or the profile.
-  function initRoster({ profiles, redrawn }) {
+  /* ----- Invites, shared by the Invite page, Add client and Assign ----- */
+
+  const SAMPLE_INVITES = [
+    { name: "Theo Grant", email: "theo@example.com", program: "Strength Base", sentAt: Date.now() - 2 * 864e5 },
+    { name: "Alicia Moreno", email: "alicia@example.com", program: "First 5K", sentAt: Date.now() - 5 * 864e5 }
+  ];
+  const getInvites = () => load(KEYS.invites, SAMPLE_INVITES);
+  const addInvite = (person) => save(KEYS.invites, [person, ...getInvites()]);
+  const sameEmail = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const validEmail = (value) =>
+    /^[a-z0-9_%+'-]+(\.[a-z0-9_%+'-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(value);
+  const emailError = (value) => {
+    if (!value) return "Enter an email address.";
+    if (!validEmail(value)) return "Enter a full email address, like name@example.com.";
+    if (getInvites().some((i) => sameEmail(i.email, value))) return "That email already has a pending invite.";
+    const known = allClients().find((c) => sameEmail(c.email, value));
+    if (known) return isArchived(known) ? "That email belongs to an archived client. Restore them from the Clients page." : "That email belongs to a client you already coach.";
+    return "";
+  };
+  // Name and email in a form dialog.
+  const personHtml = `<div class="field"><label for="personName">Name</label><input id="personName" type="text" maxlength="60" autocomplete="off"></div>
+    <div class="field"><label for="personEmail">Email</label><input id="personEmail" type="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false"></div>`;
+  const NOT_SENT = '<p class="hint">Email isn\'t connected yet, so nothing is delivered.</p>';
+  const personError = () => {
+    if (!$("personName").value.trim()) return invalid($("personName"), "Enter a name.");
+    const wrong = emailError($("personEmail").value.trim());
+    return wrong && invalid($("personEmail"), wrong);
+  };
+  const readPerson = () => ({ name: $("personName").value.trim(), email: $("personEmail").value.trim(), sentAt: Date.now() });
+
+  // The client table, on the Clients page with every column (full) and on the dashboard with the main ones. A row opens the profile.
+  function initRoster({ full, redrawn }) {
     let filter = "all";
 
     const row = ({ client, week, avg, percent, status }) => {
       const mood = getMood(client);
-      const next = nextUp(client);
-      const open = (classes, label, inside) => (profiles ? `<a class="${classes}" href="client.html?id=${client.id}"${label}>${inside}</a>` : `<button class="${classes}" type="button" data-client="${client.id}"${label}>${inside}</button>`);
+      const link = `href="client.html?id=${client.id}"`;
       return `<li class="client-row ${isArchived(client) ? "archived" : status}">
-        <div class="who">${avatar(client)}<div>${open("row-open", "", esc(client.name))}<small>${esc(programText(client))}</small></div></div>
+        <div class="who">${avatar(client)}<div><a class="row-open" ${link}>${esc(client.name)}</a><small>${esc(programText(client))}</small></div></div>
         <div class="today-cell"><span class="cell-name">Today </span>${percent === null ? '<span class="hint">Nothing planned</span>' : `<b>${percent}%</b><span class="bar" aria-hidden="true"><i style="width:${percent}%"></i></span><span class="visually-hidden">done today</span>`}</div>
         <div class="week-cell"><span class="cell-name">Last 7 days </span>${sparkline(week)}<span>${avg === null ? "No data" : `${avg}%`}<span class="visually-hidden"> average</span></span></div>
-        <div class="mood-cell" title="${mood.label}"><b class="cell-name">Mood </b>${face(mood)}<span>${mood.label}</span></div>
+        ${full ? `<div class="mood-cell" title="${mood.label}"><b class="cell-name">Mood </b>${face(mood)}<span>${mood.label}</span></div>` : ""}
         ${isArchived(client) ? `<button class="outline" type="button" data-restore="${client.id}" aria-label="Restore ${esc(client.name)}">Restore</button>` : statusTag(status)}
-        <div class="seen-cell"><span class="cell-name">Last check-in </span>${ago(lastCheckIn(client))}</div>
-        <div class="next-cell"><span class="cell-name">Next up </span>${next ? `${esc(next[0])}, <span class="when">${next[1]}</span>` : '<span class="hint">Nothing planned</span>'}</div>
-        ${open("outline view", ` aria-label="View client ${esc(client.name)}"`, 'View<span class="view-more"> client</span>')}
+        ${full ? `<div class="seen-cell"><span class="cell-name">Last check-in </span>${ago(lastCheckIn(client))}</div>
+        <div class="next-cell"><span class="cell-name">Next up </span>${nextHtml(client)}</div>
+        <a class="outline view" ${link} aria-label="View client ${esc(client.name)}">View<span class="view-more"> client</span></a>` : ""}
       </li>`;
     };
 
@@ -785,7 +779,7 @@
     return render;
   }
 
-  const initClients = () => initRoster({ profiles: true });
+  const initClients = () => initRoster({ full: true });
 
   function initDashboard() {
     const hour = new Date().getHours();
@@ -802,12 +796,14 @@
         endsIn !== null && (endsIn < 0 ? "Program finished" : `Program ends ${endsIn === 0 ? "today" : `in ${plural(endsIn, "day")}`}`)
       ].filter(Boolean).join(" · ");
       const label = (text) => `aria-label="${text}, ${esc(client.name)}"`;
-      const action = waiting ? `<button class="outline" type="button" data-write="reply" data-id="${client.id}" ${label("Reply")}>Reply</button>`
-        : risk ? `<button class="outline" type="button" data-write="nudge" data-id="${client.id}" ${label("Nudge")}>Nudge</button>`
-        : `<a class="outline" href="client.html?id=${client.id}&amp;tab=program" ${label("Plan next")}>Plan next</a>`;
-      return `<li>${avatar(client)}<button class="attention-name" type="button" data-client="${client.id}">${esc(client.name)}</button><p>${why}</p>${action}</li>`;
+      const action = waiting ? `<button class="link" type="button" data-write="reply" data-id="${client.id}" ${label("Reply")}>Reply</button>`
+        : risk ? `<button class="link" type="button" data-write="nudge" data-id="${client.id}" ${label("Nudge")}>Nudge</button>`
+        : `<a class="link" href="client.html?id=${client.id}&amp;tab=program" ${label("Plan next")}>Plan next</a>`;
+      return `<li>${avatar(client)}<a class="attention-name" href="client.html?id=${client.id}">${esc(client.name)}</a><p>${why}</p>${action}</li>`;
     };
 
+    const TOP = 3;
+    let showAll = false;
     const redrawn = (all) => {
       // Say which day the numbers cover, and when they were last worked out.
       $("asOfDate").textContent = `Today, ${fmt(today(), { weekday: "long", month: "long", day: "numeric" })}`;
@@ -823,12 +819,14 @@
         const { start, weeks } = getProgram(r.client);
         const left = daysBetween(today(), addDays(start, weeks * 7 - 1));
         return attentionRow(r, left < 7 ? left : null);
-      }).join("");
-      $("attentionList").innerHTML = rows || `<li class="all-clear">${all.length ? "Nobody needs you right now. Everyone is on track and answered." : "No active clients right now."}</li>`;
+      }).filter(Boolean);
+      $("attentionMore").hidden = rows.length <= TOP;
+      $("attentionMore").textContent = showAll ? "Show less" : `See all (${rows.length})`;
+      $("attentionMore").setAttribute("aria-expanded", showAll);
+      $("attentionList").innerHTML = rows.slice(0, showAll ? rows.length : TOP).join("") || `<li class="all-clear">${all.length ? "Nobody needs you right now. Everyone is on track and answered." : "No active clients right now."}</li>`;
     };
 
-    const render = initRoster({ profiles: false, redrawn });
-    const openClient = initPanel(render);
+    const render = initRoster({ redrawn });
 
     // Reply and Nudge send a message without leaving the page.
     const write = (client, kind) => {
@@ -851,126 +849,20 @@
     $("main").addEventListener("click", (e) => {
       const quick = e.target.closest("[data-write]");
       if (quick) { const client = findClient(quick.dataset.id); return client ? write(client, quick.dataset.write) : render(); }
-      const button = e.target.closest("[data-client]");
-      if (button) findClient(button.dataset.client) ? openClient(button.dataset.client) : render();
     });
+    $("attentionMore").addEventListener("click", () => { showAll = !showAll; render(); });
 
-    const asked = findClient(new URLSearchParams(location.search).get("client"));
-    if (asked) openClient(asked.id);
-  }
-
-  /* ----- Client side panel ----- */
-
-  function initPanel(refreshList) {
-    const panel = $("clientPanel");
-    let client;
-
-    // Tasks, workout and meals the way the client sees them.
-    const sections = () => {
-      const day = dayOn(client, today());
-      const meals = day?.meals?.items ?? [];
-      return [
-        { title: "Tasks", about: "", items: (day?.tasks?.tasks ?? []).map((t) => ({ id: `t:${t.id}`, title: t.text })) },
-        { title: "Workout", about: day?.workout?.name ?? "", empty: day?.rest ? "Rest day" : "", items: (day?.workout?.exercises ?? []).map((x) => ({ id: `x:${x.id}`, title: x.exercise, detail: exerciseText(x) })) },
-        { title: "Meals", about: `${mealTotals(meals).protein} g protein`, items: meals.map((m) => ({ id: `m:${m.id}`, title: mealTitle(m), detail: macroText(m) })) }
-      ];
-    };
-
-    const drawProgress = () => {
-      const { done, total, percent } = progress(client);
-      const fill = panel.querySelector(".ring-fill");
-      fill.style.strokeDashoffset = 100 - (percent ?? 0);
-      fill.style.opacity = percent ? 1 : 0; // a round cap would leave a dot at 0%
-      panel.querySelector(".ring-text").innerHTML = total
-        ? `<strong>${percent}%</strong><span>${done === total ? "Day complete" : `${done} of ${total} done`}</span>`
-        : "<span>Nothing<br>planned</span>";
-      panel.querySelectorAll("details.fold").forEach((fold) => {
-        const boxes = [...fold.querySelectorAll("input")];
-        fold.querySelector("[data-count]").textContent = `${boxes.filter((b) => b.checked).length} of ${boxes.length}`;
-      });
-    };
-
-    const dayHtml = () => {
-      const checks = getChecks(client);
-      const all = sections();
-      if (!all.some((s) => s.items.length || s.empty)) return `<p class="hint">Nothing is planned for today. <a href="client.html?id=${client.id}&amp;tab=program">Plan it</a></p>`;
-      return all.map((s) => !s.items.length
-        ? `<div class="fold flat"><h3>${s.title}</h3><span>${s.empty || "Nothing planned"}</span></div>`
-        : `<details class="fold"><summary>${icon("chevron")}<h3>${s.title}</h3><span><span data-count></span>${s.about ? `, ${esc(s.about)}` : ""}</span></summary>
-          ${s.items.map((i) => `<label class="check"><input type="checkbox" value="${esc(i.id)}"${checks.includes(i.id) ? " checked" : ""}><span><b>${esc(i.title)}</b>${i.detail ? `<small>${esc(i.detail)}</small>` : ""}</span></label>`).join("")}</details>`).join("");
-    };
-
-    const weekly = () => client.weights.map((value, i, all) => ({ date: addDays(today(), (i - all.length + 1) * 7), value }));
-    const drawWeight = () => trend(panel.querySelector(".trend"), weekly(), { name: "Weekly weight", say: pounds });
-
-    const render = () => {
-      const { status } = summarize(client);
-      const now = client.weights.at(-1);
-      const change = Math.round((now - client.weights[0]) * 10) / 10;
-      const mood = getMood(client);
-      panel.innerHTML = `
-        <header class="panel-head">${avatar(client)}<div><h2 id="panelName">${esc(client.name)}</h2><small>${esc(programText(client))}</small></div>
-          ${menuHtml(client)}
-          <button class="icon-btn" type="button" data-close aria-label="Close">${icon("close")}</button></header>
-        <div class="panel-body">
-          <div class="panel-links">${isArchived(client) ? '<span class="status hint">Archived</span>' : statusTag(status)}<a class="outline" href="client.html?id=${client.id}">Open full profile</a></div>
-          <div class="day-top">
-            <div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle class="ring-fill" cx="100" cy="100" r="86" pathLength="100"/></svg><div class="ring-text" role="status"></div></div>
-            <fieldset class="moods"><legend>Mood today</legend><div>${MOODS.map((m) => `<label class="mood"><input type="radio" name="mood" value="${m.id}"${m === mood ? " checked" : ""}>${face(m)}<span>${m.label}</span></label>`).join("")}</div></fieldset>
-          </div>
-          <div class="folds">${dayHtml()}</div>
-          <section class="block"><div class="block-head"><h3>Weight</h3><p><strong>${now} lb</strong> <span class="hint">${change === 0 ? "no change" : `${change < 0 ? "down" : "up"} ${Math.abs(change)} lb`} since <span class="when">${shortDate(weekly()[0].date)}</span></span></p></div><div class="trend"></div></section>
-          <section class="block"><div class="block-head"><h3>Messages</h3><a href="client.html?id=${client.id}&amp;tab=messages">Open conversation</a></div><ul class="thread"></ul></section>
-        </div>
-        ${composer(client)}`;
-      drawThread();
-      drawProgress();
-    };
-    const drawThread = () => { panel.querySelector(".thread").innerHTML = bubbles(client, getMessages(client).slice(-3)); };
-
-    onSend(panel, () => client, () => {
-      drawThread();
-      const body = panel.querySelector(".panel-body");
-      body.scrollTop = body.scrollHeight;
-      refreshList();
-    });
-    panel.addEventListener("change", (e) => {
-      if (e.target.name === "mood") {
-        saveIn(KEYS.moods, dayKey(client.id), e.target.value);
-      } else if (e.target.type === "checkbox") {
-        const others = getChecks(client).filter((id) => id !== e.target.value && id !== SAMPLE);
-        if (!saveIn(KEYS.log, dayKey(client.id), e.target.checked ? [...others, e.target.value] : others)) e.target.checked = !e.target.checked;
-        drawProgress();
-      } else return;
-      refreshList();
-    });
-    // Closes the panel and brings the list, stats, attention cards and unread count up to date.
-    const leave = () => {
-      panel.close();
-      refreshList();
-      showUnread();
-    };
-    wireMenu(panel, () => client, {
-      archived: (undone) => (undone ? refreshList() : leave()),
-      deleted: (target) => { leave(); toast(`${target.name} deleted`); }
-    });
-    // The backdrop counts as the dialog itself; anything inside is a child element.
-    panel.addEventListener("click", (e) => { if (e.target === panel || e.target.closest("[data-close]")) panel.close(); });
-    panel.addEventListener("close", () => {
-      history.replaceState(null, "", location.pathname);
-      // The list was redrawn behind the panel, so put focus back on the matching row.
-      (document.querySelector(`.row-open[data-client="${client.id}"]`) ?? $("filters").querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
-    });
-    window.addEventListener("resize", () => { if (panel.open) drawWeight(); });
-
-    return (id) => {
-      client = findClient(id);
-      render();
-      if (!panel.open) panel.showModal();
-      panel.querySelector(".panel-body").scrollTop = 0;
-      drawWeight();
-      history.replaceState(null, "", `?client=${id}`);
-    };
+    $("addClient").addEventListener("click", () => openSheet({
+      title: "Add client", submit: "Send invite", small: true,
+      body: `${personHtml}<div class="field"><label for="personProgram">Starting program (optional)</label><select id="personProgram"><option value="">Decide later</option>${getStarters().map((t) => `<option value="${esc(t.name)}">${esc(t.name)} (${plural(t.weeks, "week")})</option>`).join("")}</select></div>${NOT_SENT}`,
+      onSubmit: () => {
+        const wrong = personError();
+        if (wrong) return wrong;
+        const person = { ...readPerson(), program: $("personProgram").value };
+        if (!addInvite(person)) return "Couldn't save. This browser's storage is full or blocked.";
+        toast(`${person.name} added to pending invites on the Invite page`);
+      }
+    }));
   }
 
   /* ================= Client profile ================= */
@@ -1013,8 +905,8 @@
     const drawHead = () => {
       const p = getProgram(client);
       $("profileHead").innerHTML = `${avatar(client)}
-        <div><div class="plan-title"><h1>${esc(client.name)}</h1>${isArchived(client) ? '<span class="info-tag">Archived</span>' : statusTag(summarize(client).status)}</div>
-          <p><strong>${esc(p.name)}</strong> · ${placeOf(p)} · <span class="when">${shortDate(p.start)} to ${shortDate(addDays(p.start, p.weeks * 7 - 1))}</span></p></div>
+        <div><div class="title-row"><h1>${esc(client.name)}</h1>${isArchived(client) ? '<span class="info-tag">Archived</span>' : statusTag(summarize(client).status)}</div>
+          <p><strong>${esc(p.name)}</strong> · ${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p></div>
         <div class="actions"><button class="btn${tab === "messages" ? " quiet" : ""}" type="button" data-go="messages">Message</button><button class="btn quiet" type="button" data-go="program">Edit program</button>${menuHtml(client)}</div>`;
       $("tabs").innerHTML = TABS.map(([id, label]) => `<button type="button" role="tab" id="for-${id}" data-go="${id}" aria-controls="tab-${id}" aria-selected="${id === tab}"${id === tab ? "" : ' tabindex="-1"'}>${label}${id === "messages" && isUnread(client) ? '<i class="dot"><span class="visually-hidden"> unread</span></i>' : ""}</button>`).join("");
     };
@@ -1026,13 +918,13 @@
       const first = addDays(p.start, w * 7);
       const running = first <= today() && addDays(first, 6) >= today();
       const said = `Week ${w + 1}${running ? " so far" : ""}, ${shortDate(first)} to ${shortDate(addDays(first, 6))}: ${avg.overall === null ? (first > today() ? "upcoming" : "no results") : `${avg.overall}%. ${PILLARS.map(([key, label]) => `${label} ${avg[key] === null ? "none" : `${avg[key]}%`}`).join(", ")}`}`;
-      return `<li class="${toneOf(avg.overall)}${running ? " running" : ""}" tabindex="0" role="img" aria-label="${said}"><b>${avg.overall === null ? "" : `${avg.overall}%`}</b><span><i style="height:${avg.overall ?? 0}%"></i></span><small>${w + 1}</small></li>`;
+      return `<li${running ? ' class="running"' : ""} tabindex="0" role="img" aria-label="${said}"><b>${avg.overall === null ? "" : `${avg.overall}%`}</b><span>${avg.overall === null ? "" : PILLARS.map(([key]) => `<i class="p-${key}" style="height:${avg[key] ?? 0}%"></i>`).join("")}</span><small>${w + 1}</small></li>`;
     }).join("");
 
     const drawWeight = () => {
       const box = $("weightChart");
       const p = getProgram(client);
-      const from = { month: addDays(today(), -27), program: p.start, all: "" }[range];
+      const from = { month: addDays(today(), -27), program: dayOne(p), all: "" }[range];
       const points = weighIns(client, from);
       const values = points.map((x) => x.value);
       const [low, high] = [Math.min(...values), Math.max(...values)];
@@ -1049,12 +941,14 @@
     const drawOverview = () => {
       const p = getProgram(client);
       const avg = averageScores(pastScores(client, p));
-      $("tab-overview").innerHTML = `<div class="overview">
-        <section><h2>Program progress</h2>
-          ${avg.overall === null ? `<p class="hint">${p.start > today() ? `${esc(p.name)} starts <span class="when">${shortDate(p.start)}</span>. ` : ""}Progress shows up after the first full day.</p>`
-            : `<div class="since"><p><strong class="big">${avg.overall}%</strong><span class="hint">average since day 1, <span class="when">${shortDate(p.since > p.start ? p.since : p.start)}</span></span></p><div class="averages">${PILLARS.map((x) => pillarBar(x, avg[x[0]], true)).join("")}</div></div>`}
+      const mood = getMood(client);
+      $("tab-overview").innerHTML = `<dl class="facts"><div><dt>Mood today</dt><dd class="mood-cell">${face(mood)}${mood.label}</dd></div><div><dt>Last check-in</dt><dd>${ago(lastCheckIn(client))}</dd></div><div><dt>Next up</dt><dd>${nextHtml(client)}</dd></div></dl>
+      <div class="overview">
+        <section><div class="section-head"><h2>Program progress</h2></div>
+          ${avg.overall === null ? `<p class="hint">${dayOne(p) > today() ? `${esc(p.name)} starts <span class="when">${shortDate(dayOne(p))}</span>. ` : ""}Progress shows up after the first full day.</p>`
+            : `<div class="since"><p><strong class="big">${avg.overall}%</strong><span class="hint">average since day 1, <span class="when">${shortDate(p.since > dayOne(p) ? p.since : dayOne(p))}</span></span></p><div class="averages">${PILLARS.map((x) => pillarBar(x, avg[x[0]], true)).join("")}</div></div>`}
         </section>
-        <section><h2>Week by week</h2><div class="week-chart"><ol>${weekBars(p)}</ol><div class="tip" hidden></div></div></section>
+        <section><div class="section-head"><h2>Week by week</h2><p class="legend">${PILLARS.map(([key, label]) => `<span class="p-${key}">${label}</span>`).join("")}</p></div><div class="week-chart"><ol>${weekBars(p)}</ol><div class="tip" hidden></div></div></section>
         <section><div class="section-head"><h2>Weight</h2><div class="segments small" id="ranges" role="group" aria-label="Period">${[["month", "4 weeks"], ["program", "Program"], ["all", "All"]].map(([id, label]) => `<button type="button" data-range="${id}">${label}</button>`).join("")}</div></div>
           <p id="weightNow"></p><div class="trend" id="weightChart"></div></section>
         <section><div class="section-head"><h2>Mood over time</h2></div><p class="hint">The last 4 weeks of check-ins</p><div class="trend" id="moodChart"></div></section>
@@ -1377,17 +1271,15 @@
   /* ================= Template library ================= */
 
   const KINDS = [
-    { id: "days", one: "day", label: "Days" },
-    { id: "workouts", one: "workout", label: "Workouts" },
-    { id: "meals", one: "meal plan", label: "Meals" },
-    { id: "tasks", one: "task list", label: "Tasks" }
+    { id: "workouts", one: "workout", label: "Workouts", pillar: "training", symbol: "train" },
+    { id: "meals", one: "meal plan", label: "Meals", pillar: "nutrition", symbol: "eat" },
+    { id: "tasks", one: "task list", label: "Tasks", pillar: "tasks", symbol: "tasks" }
   ];
 
-  const templateSummary = (kind, t, library) => {
+  const templateSummary = (kind, t) => {
     if (kind === "workouts") return `${plural(t.exercises.length, "exercise")}: ${t.exercises.map((x) => x.exercise).join(", ")}`;
     if (kind === "meals") return `${mealsLine(t.items)}, ${calories(mealTotals(t.items)).toLocaleString()} calories`;
-    if (kind === "tasks") return `${plural(t.tasks.length, "task")}: ${t.tasks.map((x) => x.text).join(", ")}`;
-    return [t.workout === "rest" ? "Rest" : find(library.workouts, t.workout)?.name, find(library.meals, t.meals)?.name, find(library.tasks, t.tasks)?.name].filter(Boolean).join(", ") || "Empty";
+    return `${plural(t.tasks.length, "task")}: ${t.tasks.map((x) => x.text).join(", ")}`;
   };
 
   // Create, edit, duplicate and delete templates. changed() redraws whatever is showing them.
@@ -1399,7 +1291,6 @@
       changed();
       return ok;
     };
-    const select = (id, label, items, value, extra = "") => `<div class="field"><label for="${id}">${label}</label><select id="${id}"><option value="">None</option>${extra}${items.map((i) => `<option value="${i.id}"${i.id === value ? " selected" : ""}>${esc(i.name)}</option>`).join("")}</select></div>`;
     const blank = [undefined];
 
     const rowsForm = (kind, key, items, missing) => ({
@@ -1431,17 +1322,6 @@
           total: (el) => {
             const sum = Object.fromEntries(MACROS.map(([key]) => [key, [...el.querySelectorAll(`[data-f="${key}"]`)].reduce((s, i) => s + (numberIn(i, 0, 500) || 0), 0)]));
             el.querySelector("[data-total]").textContent = `Day total: ${calories(sum).toLocaleString()} calories, ${macroText(sum)}`;
-          }
-        };
-      },
-      days: (t) => {
-        const library = getLibrary();
-        return {
-          html: select("dayWorkout", "Workout", library.workouts, t?.workout, `<option value="rest"${t?.workout === "rest" ? " selected" : ""}>Rest day</option>`)
-            + select("dayMeals", "Meals", library.meals, t?.meals) + select("dayTasks", "Tasks", library.tasks, t?.tasks),
-          read: () => {
-            const day = { workout: $("dayWorkout").value, meals: $("dayMeals").value, tasks: $("dayTasks").value };
-            return Object.values(day).some(Boolean) ? day : { error: "Pick at least one thing for the day." };
           }
         };
       }
@@ -1477,7 +1357,7 @@
       },
       duplicate(kind, template) {
         const copy = { ...clone(template), id: newId(), name: `${template.name} copy`.slice(0, 40) };
-        if (kind !== "days") (copy.exercises ?? copy.items ?? copy.tasks).forEach((x) => { x.id = newId(); });
+        (copy.exercises ?? copy.items ?? copy.tasks).forEach((x) => { x.id = newId(); });
         if (store(kind, (list) => list.splice(list.findIndex((x) => x.id === template.id) + 1, 0, copy))) toast(`${copy.name} created`);
       },
       remove(kind, template) {
@@ -1487,44 +1367,37 @@
     };
   }
 
-  /* ================= Programs ================= */
+  /* ================= Programming ================= */
 
+  // On a client's profile this is their dated program (fixed). On the Programming page it is a blank program to build.
+  const MAX_WEEKS = 52;
   const plannerHtml = (fixed) => `<div class="plan-main">
           <div class="page-head">
-${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
-              <h1>Programs</h1>
-              <div class="segments small" id="planMode" role="group" aria-label="What to plan">
-                <button type="button" data-mode="clients" aria-pressed="true">Client programs</button>
-                <button type="button" data-mode="templates" aria-pressed="false">Templates</button>
-              </div>
-            </div>`}
+            ${fixed ? '<h2 class="visually-hidden">Program</h2>' : "<h1>Programming</h1>"}
             <div class="actions">
               <button class="btn quiet phone-only" id="drawerToggle" type="button" aria-expanded="false" aria-controls="drawer">Library</button>
               <button class="btn quiet" id="undo" type="button" disabled>Undo</button>
               <button class="btn quiet" id="saveTemplate" type="button">Save as template</button>
-              <button class="btn" id="newProgram" type="button">New program</button>
-              <button class="btn" id="assign" type="button" hidden>Assign to client</button>
+              ${fixed ? '<button class="btn quiet" id="newProgram" type="button">New program</button>' : '<button class="btn" id="assign" type="button">Assign</button>'}
             </div>
           </div>
-          <section class="plan-card" id="planCard" aria-labelledby="planTitle">
-            <div class="plan-who">
-              <span id="planPhoto" hidden></span>
-              <div>
-                <div class="plan-title"><h2 id="planTitle"></h2><span class="info-tag" id="planTag"></span></div>
-                <div id="planAbout"></div>
-                <div class="plan-acts">
-                  <label class="outline switch" id="planSwitchBox"><span aria-hidden="true">Switch</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><select id="planSwitch" aria-label="Switch client or template"></select></label>
-                  <button class="outline" id="editDetails" type="button">Edit details</button>
-                  <button class="link" id="deleteTemplate" type="button" hidden>Delete template</button>
-                </div>
-              </div>
+          ${fixed ? `<section class="plan-card" id="planCard" aria-labelledby="planTitle">
+            <div>
+              <h2 id="planTitle"></h2>
+              <div id="planAbout"></div>
+              <button class="outline" id="editDetails" type="button">Edit details</button>
             </div>
             <div class="plan-numbers" id="planNumbers">
               <p id="summary"></p>
               <div class="averages" id="averages" role="group" aria-label="Program averages so far"></div>
             </div>
-          </section>
+          </section>` : `<div class="build-bar">
+            <div class="field"><label for="buildName">Program name</label><input id="buildName" type="text" maxlength="40" autocomplete="off" placeholder="Name this program" aria-describedby="buildError"><p class="error" id="buildError" role="alert"></p></div>
+            <div class="field"><label for="loadTemplate">Load template</label><select id="loadTemplate"></select></div>
+          </div>
+          <div class="build-info"><p id="summary"></p><p class="hint" id="buildNote"></p><button class="link" id="deleteTemplate" type="button" hidden>Delete template</button></div>`}
           <div class="weeks" id="weeks"></div>
+          ${fixed ? "" : '<button class="btn quiet" id="addWeek" type="button">+ Add week</button>'}
         </div>
         <aside class="drawer" id="drawer" aria-labelledby="drawerTitle">
           <div class="drawer-head"><h2 id="drawerTitle">Library</h2><button class="icon-btn phone-only" id="drawerClose" type="button" aria-label="Close library"></button></div>
@@ -1535,16 +1408,14 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
         </aside>
         <div class="brush" id="brush" role="status" hidden></div>`;
 
-  // fixed: the one client whose calendar this is, on their profile. changed: runs after every redraw there.
+  // fixed: the client whose program this is. changed: runs after every redraw on their profile.
   function initPrograms({ fixed = null, changed } = {}) {
     $("planner").innerHTML = plannerHtml(!!fixed);
-    // The calendar shows either a client's program or a template, which has no client and no dates.
-    const asked = new URLSearchParams(location.search);
-    const last = load(KEYS.planning, "");
-    const lastTemplate = last.startsWith("template:") ? last.slice(9) : null;
-    let client = fixed ?? findClient(asked.get("client")) ?? find(activeClients(), last);
-    let templateId = asked.get("template") ?? lastTemplate;
-    let mode = fixed || asked.has("client") ? "clients" : "templates"; // Programs opens on templates
+    const client = fixed;
+    const blankProgram = () => ({ name: "", weeks: 1, days: Array(7).fill(null) });
+    let build = blankProgram(); // the program being built; it has weeks and weekdays but no dates
+    let templateId = null;      // the template it was loaded from or last saved to
+    let kept = "";              // what the build held when it was last saved, loaded or assigned
     let tab = "workouts";
     let brush = null;      // what the next clicked days receive: { kind, id, name } or { kind: "copy", day, name }
     let clipboard = null;  // last copied day, kept after the brush is put away
@@ -1561,36 +1432,29 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
     const narrow = matchMedia("(max-width: 720px)");
 
     $("drawerClose").innerHTML = icon("close");
-    // Null when there is nothing to show: no active clients, or no templates.
-    const program = () => (mode === "templates" ? find(getStarters(), templateId) : client && getProgram(client));
-    const onScreen = () => (mode === "templates" ? `templates:${templateId}` : `clients:${client?.id}`); // its value in the Switch menu
-    const saveCurrent = (next) => (mode === "templates" ? putTemplate(next) : saveProgram(client, next));
-    // A template's days have no date, so they go by their place in the program.
+    const program = () => (fixed ? getProgram(client) : build);
+    const saveCurrent = (next) => {
+      if (fixed) return saveProgram(client, next);
+      build = next;
+      return true;
+    };
     const dateIn = (p, i) => (p.start ? addDays(p.start, i) : null);
-    const dayName = (p, i, options) => (p.start ? fmt(dateIn(p, i), options) : `Week ${Math.floor(i / 7) + 1} Day ${(i % 7) + 1}`);
+    const weekday = (i, length) => fmt(addDays("2024-01-01", i % 7), { weekday: length }); // that date was a Monday
+    const dayName = (p, i, options) => (p.start ? fmt(dateIn(p, i), options) : `Week ${Math.floor(i / 7) + 1}, ${weekday(i, options.weekday)}`);
     const SHORT_DAY = { weekday: "short", month: "short", day: "numeric" };
     const LONG_DAY = { weekday: "long", month: "long", day: "numeric" };
 
-    // Falls back to the first client or template when the one on screen has been removed.
-    const settle = () => {
-      const was = mode === "templates" ? templateId : client?.id;
-      client = (client && findClient(client.id)) ?? (fixed ? null : activeClients()[0]) ?? null;
-      const templates = getStarters();
-      if (!find(templates, templateId)) templateId = templates[0]?.id ?? null;
-      if (was !== (mode === "templates" ? templateId : client?.id)) { dirty = false; resetView(); }
-    };
-    const remember = () => {
-      if (fixed) return;
-      if (mode === "templates") save(KEYS.planning, `template:${templateId}`);
-      else if (client) save(KEYS.planning, client.id);
-      history.replaceState(null, "", mode === "templates" ? `?template=${templateId}` : client ? `?client=${client.id}` : location.pathname);
-    };
-    const showProgram = (nextMode, next) => {
-      mode = nextMode;
-      if (mode === "templates") templateId = next ?? templateId;
-      else client = next ?? client;
-      settle();
-      remember();
+    const contents = () => JSON.stringify([build.name.trim(), build.days]);
+    const markKept = () => { kept = contents(); };
+    const unsaved = () => !fixed && contents() !== kept && !!(templateId || build.name.trim() || build.days.some(Boolean));
+    // Puts another program on the page: a template, or a blank one.
+    const start = (template) => {
+      build = template ? { name: template.name, weeks: template.weeks, days: clone(template.days) } : blankProgram();
+      templateId = template?.id ?? null;
+      undoStack.length = 0;
+      dirty = false;
+      setNameError("");
+      markKept();
       resetView();
       render();
     };
@@ -1606,7 +1470,7 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
       next.days = next.days.map((d) => (isBlank(d) ? null : d));
       if (JSON.stringify(before) === JSON.stringify(next)) return true;
       if (!saveCurrent(next)) { render(); return false; }
-      undoStack.push({ mode, client, templateId, program: before });
+      undoStack.push({ program: before });
       if (undoStack.length > 40) undoStack.shift();
       render();
       if (message) toast(message, undo);
@@ -1614,12 +1478,10 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
     };
     const undo = () => undoStack.length && guard(() => {
       const step = undoStack.pop();
-      if (step.mode === "clients" && !findClient(step.client.id)) return render(); // deleted since
-      const moved = step.mode !== mode || (mode === "templates" ? step.templateId !== templateId : step.client !== client) || step.program.start !== program()?.start;
-      ({ mode, client, templateId } = step);
-      saveCurrent(step.program);
+      const moved = step.program.start !== program().start;
+      saveCurrent(fixed ? step.program : { ...step.program, name: build.name }); // the name has its own field, so undo leaves it alone
       if (step.kept) dropKept(client);
-      if (moved) { remember(); resetView(); }
+      if (moved) resetView();
       render();
     });
 
@@ -1627,7 +1489,6 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
     const withItem = (old, item) => {
       const library = getLibrary();
       if (item.kind === "copy") return clone(item.day);
-      if (item.kind === "days") return buildDay(library, find(library.days, item.id));
       const day = clone(old) ?? emptyDay();
       if (item.kind === "rest") { day.rest = true; day.workout = null; }
       else if (item.kind === "workouts") { day.rest = false; day.workout = clone(find(library.workouts, item.id)); }
@@ -1678,19 +1539,19 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
       const meals = day?.meals?.items ?? [];
       const tasks = day?.tasks?.tasks ?? [];
       const lines = [
-        training && ["train", `<b>${esc(training[0])}</b> <span>${training[1]}</span>`, training.join(", ")],
-        meals.length && ["eat", `<span>${mealsLine(meals)}</span>`, mealsLine(meals)],
-        tasks.length && ["tasks", `<span>${plural(tasks.length, "task")}</span>`, plural(tasks.length, "task")]
+        training && ["train", "training", `<b>${esc(training[0])}</b> <span>${training[1]}</span>`, training.join(", ")],
+        meals.length && ["eat", "nutrition", `<span>${mealsLine(meals)}</span>`, mealsLine(meals)],
+        tasks.length && ["tasks", "tasks", `<span>${plural(tasks.length, "task")}</span>`, plural(tasks.length, "task")]
       ].filter(Boolean);
-      const spoken = [day?.rest && "Rest day", ...lines.map((l) => l[2]), score?.overall != null && `${score.overall}% done`].filter(Boolean).join(", ") || "nothing planned";
+      const spoken = [day?.rest && "Rest day", ...lines.map((l) => l[3]), score?.overall != null && `${score.overall}% done`].filter(Boolean).join(", ") || "nothing planned";
       const results = score && score.overall !== null;
       const classes = ["day", !day && "blank", day?.rest && "rest", isToday && "today", past && "past", i === openDay && "open"].filter(Boolean).join(" ");
       return `<div class="${classes}" data-i="${i}">
         <button class="day-main" type="button" aria-expanded="${i === openDay}" aria-label="${name}${isToday ? ", today" : ""}: ${esc(spoken)}">
-          <span class="day-date">${date ? `${fmt(date, { weekday: "short" })} ${toDate(date).getDate()}` : `Day ${(i % 7) + 1}`}${isToday ? ' <span class="today-tag">Today</span>' : ""}</span>
+          <span class="day-date">${date ? `${fmt(date, { weekday: "short" })} ${toDate(date).getDate()}` : weekday(i, "short")}${isToday ? ' <span class="today-tag">Today</span>' : ""}</span>
           ${day?.rest ? '<span class="rest-mark">Rest</span>' : ""}
           ${results ? `${day.workout ? `<b class="past-name">${esc(day.workout.name)}</b>` : ""}<span class="overall">${score.overall}%</span>${PILLARS.map((x) => pillarBar(x, score[x[0]], false, x[0] === "training" && day.rest ? "Rest" : "None")).join("")}`
-            : lines.map(([symbol, html]) => `<span class="line">${icon(symbol)}<span>${html}</span></span>`).join("") + (past && day ? '<span class="hint">No results</span>' : "")}
+            : lines.map(([symbol, pillar, html]) => `<span class="line p-${pillar}">${icon(symbol)}<span>${html}</span></span>`).join("") + (past && day ? '<span class="hint">No results</span>' : "")}
         </button>
         <div class="day-tools"><button type="button" data-act="copy" aria-label="Copy ${name}" title="Copy day">${icon("copy")}</button></div>
       </div>`;
@@ -1709,33 +1570,27 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
         <span class="week-dates">${p.start ? `${shortDate(dateIn(p, w * 7))} to ${shortDate(dateIn(p, w * 7 + 6))}` : ""}</span>
         ${done ? `<span class="week-results">${avg.overall === null ? '<span class="hint">No results</span>' : `<strong>${avg.overall}%</strong><span class="dots">${PILLARS.map((x) => pillarDot(x, avg[x[0]])).join(" ")}</span>`}</span>` : ""}
         ${open || !p.start || done ? "" : current ? '<span class="progress-tag">In progress</span>' : '<span class="upcoming">Upcoming</span>'}
-        ${open && w < p.weeks - 1 ? `<button class="outline" type="button" data-dup aria-label="Duplicate week ${w + 1} to week ${w + 2}">Duplicate to week ${w + 2}</button>` : ""}
+        ${open && (w < p.weeks - 1 || (!fixed && p.weeks < MAX_WEEKS && p.days.slice(w * 7).some(Boolean))) ? `<button class="outline" type="button" data-dup aria-label="Duplicate week ${w + 1} to week ${w + 2}">Duplicate to week ${w + 2}</button>` : ""}
+        ${!fixed && p.weeks > 1 ? `<button class="icon-btn" type="button" data-drop aria-label="Remove week ${w + 1}" title="Remove week">${icon("trash")}</button>` : ""}
       </div>`;
     };
 
-    // The card at the top: who or what is on screen, where it is in its run, and its numbers.
+    // The top of the page: a client's program card, or what the program being built adds up to.
     const renderCard = (p) => {
-      const isTemplate = mode === "templates";
-      $("planPhoto").innerHTML = isTemplate || fixed ? "" : avatar(client);
-      $("planPhoto").hidden = !$("planPhoto").innerHTML;
-      $("planTitle").textContent = isTemplate || fixed ? p.name : client.name;
-      $("planTag").hidden = !isTemplate && (fixed || !isArchived(client));
-      $("planTag").textContent = isTemplate ? "Template" : "Archived";
-      if (isTemplate) $("planAbout").innerHTML = `<p>${p.weeks} weeks</p>`;
-      else {
-        const end = addDays(p.start, p.weeks * 7 - 1);
-        $("planAbout").innerHTML = `${fixed ? "" : `<p class="plan-program">${esc(p.name)}</p>`}<p>${placeOf(p)} · <span class="when">${shortDate(p.start)} to ${shortDate(end)}</span></p>`;
+      if (fixed) {
+        $("planTitle").textContent = p.name;
+        $("planAbout").innerHTML = `<p>${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p>`;
       }
       const counts = Array.from({ length: p.weeks }, (_, w) => p.days.slice(w * 7, w * 7 + 7).filter((d) => d?.workout).length);
       const [low, high] = [Math.min(...counts), Math.max(...counts)];
       const unplanned = p.days.filter((d) => !d).length;
-      $("summary").innerHTML = [
+      $("summary").innerHTML = !fixed && unplanned === p.days.length ? '<span class="hint">Drag workouts, meals and tasks onto the days, or select a day to write your own.</span>' : [
         `${low === high ? low : `${low} to ${high}`} ${high === 1 ? "workout" : "workouts"} per week`,
-        `${p.weeks} weeks`,
+        plural(p.weeks, "week"),
         plural(p.days.filter((d) => d?.rest).length, "rest day"),
         unplanned && `${plural(unplanned, "day")} not planned`
       ].filter(Boolean).map((part) => `<span>${part}</span>`).join(" · ");
-      if (!p.start) { $("averages").innerHTML = ""; return; }
+      if (!fixed) return;
       const avg = averageScores(pastScores(client, p));
       $("averages").innerHTML = avg.overall === null ? '<span class="hint">Averages show up after the first day.</span>'
         : `<span class="averages-label">Average so far</span>${PILLARS.map((x) => pillarBar(x, avg[x[0]], true)).join("")}`;
@@ -1780,7 +1635,7 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
       const still = calm();
       const to = measure(section);
       if (!still) weeksBox.style.minHeight = `${weeksBox.offsetHeight}px`; // keeps room to scroll while the week grows
-      if (follow) section.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+      if (follow) section.scrollIntoView({ block: section.offsetHeight > innerHeight ? "start" : "nearest", behavior: still ? "auto" : "smooth" });
       if (still) return;
       section.querySelector(".week-toggle .icon").animate({ transform: ["rotate(-90deg)", "rotate(0deg)"] }, SLIDE);
       slide(section, from, to, true).then(() => {
@@ -1809,9 +1664,21 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
       slide(section, from, to, false).then(finish, () => {});
     };
 
-    const setOptions = (select, html, value) => {
-      if (select.dataset.html !== html) { select.innerHTML = html; select.dataset.html = html; }
-      select.value = value;
+    const setNameError = (message) => {
+      $("buildError").textContent = message;
+      message ? $("buildName").setAttribute("aria-invalid", "true") : $("buildName").removeAttribute("aria-invalid");
+    };
+    // The build's name, its template, and what saving will do.
+    const drawBuild = () => {
+      const from = find(getStarters(), templateId);
+      if (!from) templateId = null; // deleted in another tab
+      if ($("buildName").value !== build.name) $("buildName").value = build.name;
+      const options = `<option value="">${from ? "Start a blank program" : "Pick a template"}</option>${getStarters().map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}`;
+      if ($("loadTemplate").dataset.html !== options) { $("loadTemplate").innerHTML = options; $("loadTemplate").dataset.html = options; }
+      $("loadTemplate").value = templateId ?? "";
+      $("buildNote").textContent = !from ? "" : sameName(from.name, build.name) ? "Saving updates this template. Change the name to save a new one." : `Saving makes a new template. ${from.name} stays as it is.`;
+      $("deleteTemplate").hidden = !from;
+      $("addWeek").hidden = build.weeks >= MAX_WEEKS;
     };
 
     function render() {
@@ -1819,32 +1686,13 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
       changed?.();
     }
     function draw() {
-      settle();
+      if (fixed && !findClient(client.id)) return; // deleted in another tab; the profile page moves on
       const p = program();
-      const isTemplate = mode === "templates";
       weeksBox.style.minHeight = "";
       const editing = dirty ? $("dayEditor") : null; // unsaved edits stay on screen, exactly as typed
-      if (openDay !== null && openDay >= (p?.days.length ?? 0)) openDay = null;
-
-      $("planMode")?.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
-      const group = (label, options) => (options ? `<optgroup label="${label}">${options}</optgroup>` : "");
-      const choices = group("Clients", listedClients(client).map((c) => `<option value="clients:${c.id}">${esc(c.name)}${isArchived(c) ? " (archived)" : ""}</option>`).join(""))
-        + group("Templates", getStarters().map((t) => `<option value="templates:${t.id}">${esc(t.name)}</option>`).join(""));
-      setOptions($("planSwitch"), choices, p ? onScreen() : null);
-      $("planSwitchBox").hidden = !choices || !!fixed;
-      $("editDetails").hidden = $("planNumbers").hidden = !p;
-      $("saveTemplate").hidden = isTemplate || !p;
-      $("assign").hidden = $("deleteTemplate").hidden = !isTemplate || !p;
-      $("newProgram").classList.toggle("quiet", !!fixed || (isTemplate && !!p)); // one main action per screen
+      if (openDay !== null && openDay >= p.days.length) openDay = null;
       $("undo").disabled = !undoStack.length;
-      if (!p) {
-        dirty = false;
-        $("planPhoto").hidden = $("planTag").hidden = true;
-        $("planTitle").textContent = isTemplate ? "No templates" : "No active clients";
-        $("planAbout").textContent = "";
-        weeksBox.innerHTML = `<p class="hint">${isTemplate ? "No templates yet. Use New program to start one." : "No active clients. Invite someone, restore an archived client, or work on a template."}</p>`;
-        return;
-      }
+      if (!fixed) drawBuild();
       renderCard(p);
       const earlier = earlierWeeks(p);
       weeksBox.innerHTML = (earlier ? `<button class="link earlier" type="button" data-earlier aria-expanded="${showEarlier}">${showEarlier ? "Hide" : "Show"} earlier weeks</button>` : "")
@@ -1860,15 +1708,15 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
         baseline = fingerprint();
       }
     }
-    // Only the current week starts open. A template, or a program that hasn't started, opens on week 1.
+    // Only the current week starts open. A build, or a program that hasn't started, opens on week 1.
     const resetView = () => {
       const p = program();
       openDay = null;
       editPast = false;
       showEarlier = false;
-      const weeks = Array.from({ length: p?.weeks ?? 0 }, (_, w) => w);
-      const start = weeks.find((w) => isCurrent(p, w)) ?? (p && (!p.start || p.start > today()) ? 0 : null);
-      closed = new Set(weeks.filter((w) => w !== start));
+      const weeks = Array.from({ length: p.weeks }, (_, w) => w);
+      const first = weeks.find((w) => isCurrent(p, w)) ?? (!p.start || p.start > today() ? 0 : null);
+      closed = new Set(weeks.filter((w) => w !== first));
     };
 
     /* ----- Day editor ----- */
@@ -1892,11 +1740,11 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
     };
 
     const formHtml = (day) => `<div class="editor-cols">
-        <section><h4>${icon("train")}Workout</h4>${day?.rest ? '<p class="hint">Rest day. Adding an exercise turns it into a training day.</p>' : ""}
+        <section><h4 class="p-training">${icon("train")}Workout</h4>${day?.rest ? '<p class="hint">Rest day. Adding an exercise turns it into a training day.</p>' : ""}
           <input class="workout-name" type="text" data-name maxlength="40" aria-label="Workout name" placeholder="Workout name" value="${esc(day?.workout?.name ?? "")}"${day?.workout ? "" : " hidden"}>
           ${rowList("exercises", day?.workout?.exercises ?? [])}</section>
-        <section><h4>${icon("eat")}Meals <span class="hint" data-macros></span></h4>${rowList("meals", day?.meals?.items ?? [])}</section>
-        <section><h4>${icon("tasks")}Tasks</h4>${rowList("tasks", day?.tasks?.tasks ?? [])}</section>
+        <section><h4 class="p-nutrition">${icon("eat")}Meals <span class="hint" data-macros></span></h4>${rowList("meals", day?.meals?.items ?? [])}</section>
+        <section><h4 class="p-tasks">${icon("tasks")}Tasks</h4>${rowList("tasks", day?.tasks?.tasks ?? [])}</section>
       </div><p class="error" role="alert"></p>`.replace("data-macros></span>", `data-macros>${day?.meals ? macroText(mealTotals(day.meals.items)) : ""}</span>`);
 
     const reviewHtml = (p, day, date) => {
@@ -1993,16 +1841,26 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
         }
       });
     };
-    leaveGuard = guard;
+    // Leaving the page or loading something else can also lose a build that was never saved.
+    const leave = (go) => {
+      if (!unsaved()) return guard(go);
+      const name = build.name.trim();
+      openSheet({
+        title: "Discard unsaved changes?", submit: "Discard changes", cancel: "Keep editing", small: true,
+        body: `<p>${name ? esc(name) : "This program"} hasn't been saved as a template or assigned since your last change.</p>`,
+        onSubmit: () => { dirty = false; queueMicrotask(() => { markKept(); go(); }); }
+      });
+    };
+    leaveGuard = leave;
     // Links in the app get the same question. A click that opens a new tab doesn't leave the page.
     document.addEventListener("click", (e) => {
       const link = e.target.closest("a[href]");
-      if (!dirty || !link || link.getAttribute("href").startsWith("#") || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+      if (!(dirty || unsaved()) || !link || link.getAttribute("href").startsWith("#") || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
       e.preventDefault();
-      guard(() => { location.href = link.href; });
+      leave(() => { location.href = link.href; });
     });
     // Closing the tab, reloading and the back button only allow the browser's own warning.
-    window.addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
+    window.addEventListener("beforeunload", (e) => { if (dirty || unsaved()) e.preventDefault(); });
 
     wireRows(weeksBox, draftChanged);
     weeksBox.addEventListener("input", (e) => { if (e.target.matches("[data-name]")) draftChanged(); });
@@ -2041,173 +1899,217 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
 
     /* ----- Program details ----- */
 
-    $("planSwitch").addEventListener("change", (e) => {
-      const [kind, id] = e.target.value.split(":");
-      e.target.value = onScreen();
-      guard(() => showProgram(kind, kind === "clients" ? findClient(id) : id));
-    });
-    $("planMode")?.addEventListener("click", (e) => {
-      const next = e.target.closest("button")?.dataset.mode;
-      if (next && next !== mode) guard(() => showProgram(next));
-    });
     $("undo").addEventListener("click", undo);
-
-    const weekOptions = (weeks = 8) => [4, 8, 12].map((n) => `<option value="${n}"${n === weeks ? " selected" : ""}>${n} weeks</option>`).join("");
-    const nameField = (id, value = "") => `<div class="field"><label for="${id}">Name</label><input id="${id}" type="text" maxlength="40" autocomplete="off" value="${esc(value)}"></div>`;
-    const startField = (id, value = addDays(monday(), 7)) => `<div class="field"><label for="${id}">Start date</label><input id="${id}" type="date" min="2020-01-01" max="2099-12-31" value="${value}"></div>`;
-    const clientOptions = () => activeClients().map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
-    const replaces = (id) => { const c = findClient(id); return c ? `This replaces ${getProgram(c).name}, ${firstName(c)}'s current program.` : ""; };
+    const FULL = "Couldn't save. This browser's storage is full or blocked.";
+    const weekOptions = (weeks = 8) => [...new Set([4, 8, 12, weeks])].sort((a, b) => a - b).map((n) => `<option value="${n}"${n === weeks ? " selected" : ""}>${plural(n, "week")}</option>`).join("");
+    const nameField = (id, value = "", label = "Name") => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="text" maxlength="40" autocomplete="off" value="${esc(value)}"></div>`;
+    const startField = (id, value = addDays(monday(), 7)) => `<div class="field"><label for="${id}">Start date</label><input id="${id}" type="date" min="2020-01-01" max="2099-12-31" value="${value}"><p class="hint" data-skips></p></div>`;
     const badDate = (input) => (!input.value || !input.validity.valid ? invalid(input, "Pick a start date.") : "");
-    // Puts a copy of some days on a client's calendar, with real dates from start on.
-    const giveTo = (target, { name, weeks, days, start }, message) => {
-      showProgram("clients", target);
-      freezeWeek(target);
-      const old = getProgram(target);
-      const steps = undoStack.length;
-      const saved = commit((p) => Object.assign(p, { name, weeks, start, days: clone(days), since: today() }), message);
-      // The replaced program stays in the client's check-in history, up to the day the new one takes over.
-      if (saved && undoStack.length > steps && (old.since ?? old.start) < today() && old.start < today()) {
-        const until = [start > today() ? addDays(today(), 1) : today(), addDays(old.start, old.days.length)].sort()[0];
-        undoStack.at(-1).kept = keepProgram(target, old, until);
-      }
-      resetView();
-      render();
-    };
+    // Says which days are left out when a program starts mid-week.
+    const watchStart = (id) => $(id).addEventListener("input", (e) => {
+      const skip = e.target.value && e.target.validity.valid ? daysBetween(mondayOf(e.target.value), e.target.value) : 0;
+      e.target.parentElement.querySelector("[data-skips]").textContent = skip ? `Weeks run Monday to Sunday, so week 1 starts on ${weekday(skip, "long")} and skips ${skip === 1 ? "Monday" : `Monday to ${weekday(skip - 1, "long")}`}.` : "";
+    });
 
-    $("editDetails").addEventListener("click", () => guard(() => {
-      const { name: oldName, start: oldStart, weeks: oldWeeks, days } = program();
-      const isTemplate = mode === "templates";
-      openSheet({
-        title: "Edit details", submit: "Save details", small: true,
-        body: `${nameField("edName", oldName).replace(">Name<", `>${isTemplate ? "Template" : "Program"} name<`)}
-          ${isTemplate ? "" : startField("edStart", oldStart)}
-          <div class="field"><label for="edWeeks">Length</label><select id="edWeeks">${weekOptions(oldWeeks)}</select></div>`,
+    if (fixed) wireClientProgram();
+    else wireBuild();
+
+    function wireClientProgram() {
+      $("editDetails").addEventListener("click", () => guard(() => {
+        const { name: oldName, weeks: oldWeeks, days, ...old } = program();
+        const oldStart = dayOne(old);
+        openSheet({
+          title: "Edit details", submit: "Save details", small: true,
+          body: `${nameField("edName", oldName, "Program name")}${startField("edStart", oldStart)}
+            <div class="field"><label for="edWeeks">Length</label><select id="edWeeks">${weekOptions(oldWeeks)}</select></div>`,
+          onSubmit: () => {
+            const name = $("edName").value.trim();
+            const weeks = Number($("edWeeks").value);
+            if (!name) return invalid($("edName"), "Name the program.");
+            const wrong = badDate($("edStart"));
+            if (wrong) return wrong;
+            const from = $("edStart").value;
+            const moved = from !== oldStart;
+            const lost = days.slice(weeks * 7).filter(Boolean).length;
+            if (moved || lost) freezeWeek(client);
+            for (let w = oldWeeks; w < weeks; w++) closed.add(w); // added weeks start folded
+            const saved = commit((p) => {
+              p.name = name;
+              if (moved) { // everything shifts by the same number of days
+                p.start = addDays(p.start, daysBetween(oldStart, from));
+                if (p.first) p.first = from;
+              }
+              if (weeks !== oldWeeks) {
+                p.weeks = weeks;
+                p.days = Array.from({ length: weeks * 7 }, (_, i) => p.days[i] ?? null);
+              }
+            }, lost ? `Shortened to ${plural(weeks, "week")}. ${plural(lost, "planned day")} removed` : "Details saved");
+            if (!saved) return FULL;
+            if (moved) { resetView(); render(); }
+          }
+        });
+      }));
+
+      $("newProgram").addEventListener("click", () => guard(() => {
+        const starters = getStarters();
+        openSheet({
+          title: `New program for ${firstName(client)}`, submit: "Create program",
+          body: `<p class="hint">This replaces ${esc(program().name)}, ${esc(firstName(client))}'s current program.</p>
+            <div class="field"><label for="npFrom">Start from</label><select id="npFrom"><option value="">Blank program</option>${starters.map((s) => `<option value="${s.id}">${esc(s.name)} (${plural(s.weeks, "week")})</option>`).join("")}</select></div>
+            ${nameField("npName")}
+            <div class="two"><div class="field"><label for="npWeeks">Length</label><select id="npWeeks">${weekOptions()}</select></div>${startField("npStart")}</div>`,
+          setup: () => {
+            watchStart("npStart");
+            $("npFrom").addEventListener("change", (e) => {
+              const chosen = find(starters, e.target.value);
+              if (chosen) { $("npName").value = chosen.name; $("npWeeks").innerHTML = weekOptions(chosen.weeks); }
+            });
+          },
+          onSubmit: () => {
+            const name = $("npName").value.trim();
+            const weeks = Number($("npWeeks").value);
+            if (!name) return invalid($("npName"), "Name the program.");
+            const wrong = badDate($("npStart"));
+            if (wrong) return wrong;
+            const from = $("npStart").value;
+            const template = find(starters, $("npFrom").value);
+            const old = program();
+            const steps = undoStack.length;
+            freezeWeek(client);
+            const plan = onCalendar({ weeks, days: template ? fitDays(template.days, weeks) : Array(weeks * 7).fill(null) }, from);
+            if (!commit((p) => Object.assign(p, { name, ...plan, since: today() }), `${name} created for ${firstName(client)}`)) return FULL;
+            if (undoStack.length > steps) undoStack.at(-1).kept = keepOld(client, old, from);
+            resetView();
+            render();
+          }
+        });
+      }));
+
+      $("saveTemplate").addEventListener("click", () => guard(() => openSheet({
+        title: "Save as template", submit: "Save template", small: true,
+        body: `<p class="hint">Saves a copy without the client or dates, to assign to others or pick in an invite.</p>${nameField("stName", program().name)}`,
         onSubmit: () => {
-          const name = $("edName").value.trim();
-          const weeks = Number($("edWeeks").value);
-          if (!name) return invalid($("edName"), `Name the ${isTemplate ? "template" : "program"}.`);
-          if (isTemplate && templateNameTaken(name, templateId)) return invalid($("edName"), "Another template already has that name.");
-          const wrong = isTemplate ? "" : badDate($("edStart"));
-          if (wrong) return wrong;
-          const start = isTemplate ? undefined : $("edStart").value;
-          const moved = start !== oldStart;
-          const lost = days.slice(weeks * 7).filter(Boolean).length;
-          if (!isTemplate && (moved || lost)) freezeWeek(client);
-          for (let w = oldWeeks; w < weeks; w++) closed.add(w); // added weeks start folded
-          const saved = commit((p) => {
-            p.name = name;
-            if (moved) p.start = start;
-            if (weeks !== oldWeeks) {
-              p.weeks = weeks;
-              p.days = Array.from({ length: weeks * 7 }, (_, i) => p.days[i] ?? null);
+          const name = $("stName").value.trim();
+          if (!name) return invalid($("stName"), "Name the template.");
+          if (templateNameTaken(name)) return invalid($("stName"), "Another template already has that name.");
+          const { weeks, days } = program();
+          if (!putTemplate({ id: newId(), name, weeks, days })) return FULL;
+          toast(`${name} saved. Load it under Programming.`);
+        }
+      })));
+    }
+
+    function wireBuild() {
+      $("buildName").addEventListener("input", (e) => {
+        build.name = e.target.value;
+        setNameError("");
+        drawBuild();
+      });
+      $("loadTemplate").addEventListener("change", (e) => {
+        const { value } = e.target;
+        e.target.value = templateId ?? "";
+        leave(() => start(find(getStarters(), value)));
+      });
+      // Both actions need a name. Returns "" when it's missing or unusable, with the reason shown under the field.
+      const nameOr = (problem) => {
+        const name = build.name.trim();
+        const wrong = name ? problem?.(name) : "Name the program first.";
+        if (!wrong) return name;
+        setNameError(wrong);
+        $("buildName").focus();
+        return "";
+      };
+
+      $("saveTemplate").addEventListener("click", () => guard(() => {
+        const from = find(getStarters(), templateId);
+        const update = from && sameName(from.name, build.name);
+        const name = nameOr((n) => !update && templateNameTaken(n) && "Another template already has that name.");
+        if (!name) return;
+        const template = { id: update ? from.id : newId(), name, weeks: build.weeks, days: clone(build.days) };
+        if (!putTemplate(template)) return;
+        templateId = template.id;
+        markKept();
+        render();
+        if (update) toast(`${name} updated`, () => { putTemplate(from); if (templateId === from.id) kept = JSON.stringify([from.name, from.days]); render(); });
+        else toast(`${name} saved as a template`);
+      }));
+
+      $("deleteTemplate").addEventListener("click", () => leave(() => {
+        const template = find(getStarters(), templateId);
+        if (!template || !dropTemplate(template.id)) return render();
+        start(null);
+        toast(`${template.name} deleted`, () => leave(() => { putTemplate(template); start(template); }));
+      }));
+
+      $("addWeek").addEventListener("click", () => {
+        const w = build.weeks;
+        closed.delete(w);
+        commit((p) => { p.weeks += 1; p.days.push(...Array(7).fill(null)); });
+        focusDay(w * 7);
+        weekAt(w).scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+      });
+
+      $("assign").addEventListener("click", () => guard(() => {
+        const name = nameOr();
+        if (!name) return;
+        const people = activeClients();
+        let kind = people.length ? "old" : "new";
+        openSheet({
+          title: `Assign ${name}`, submit: "Assign", small: true,
+          body: `<div class="segments" id="asKind" role="group" aria-label="Who gets this program"><button type="button" data-kind="old"${people.length ? "" : " disabled"}>Existing client</button><button type="button" data-kind="new">New client</button></div>
+            <div data-for="old"><div class="field"><label for="asClient">Client</label><select id="asClient"><option value="">Pick a client</option>${people.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select><p class="hint" id="asReplaces"></p></div></div>
+            <div data-for="new">${personHtml}</div>
+            ${startField("asStart")}
+            <p class="hint" data-for="old">The client gets a copy. Edit it later from the Program tab on their profile.</p>
+            <div data-for="new"><p class="hint">This adds an invite with the program attached.</p>${NOT_SENT}</div>`,
+          setup: (form) => {
+            const draw = () => {
+              form.querySelectorAll("[data-for]").forEach((el) => { el.hidden = el.dataset.for !== kind; });
+              pressOnly($("asKind"), $("asKind").querySelector(`[data-kind="${kind}"]`));
+              form.querySelector('[type="submit"]').textContent = kind === "old" ? "Assign" : "Create invite";
+              form.querySelector("footer .error").textContent = "";
+            };
+            $("asKind").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { kind = b.dataset.kind; draw(); } });
+            $("asClient").addEventListener("change", (e) => {
+              const c = findClient(e.target.value);
+              $("asReplaces").textContent = c ? `This replaces ${getProgram(c).name}, ${firstName(c)}'s current program.` : "";
+            });
+            watchStart("asStart");
+            draw();
+          },
+          onSubmit: () => {
+            const target = findClient($("asClient").value);
+            const wrong = (kind === "new" ? personError() : target ? "" : invalid($("asClient"), "Pick a client.")) || badDate($("asStart"));
+            if (wrong) return wrong;
+            const from = $("asStart").value;
+            const plan = { ...clone(build), name };
+            if (kind === "new") {
+              const person = { ...readPerson(), program: name, start: from, plan };
+              if (!addInvite(person)) return FULL;
+              toast(`Invite for ${person.name} created with ${name}`);
+            } else {
+              const takeBack = giveProgram(target, plan, from);
+              if (!takeBack) return FULL;
+              toast(`${name} assigned to ${firstName(target)}`, takeBack);
             }
-          }, lost ? `Shortened to ${weeks} weeks. ${plural(lost, "planned day")} removed` : "Details saved");
-          if (!saved) return "Couldn't save. This browser's storage is full or blocked.";
-          if (moved) { resetView(); render(); }
-        }
-      });
-    }));
-
-    // Starts a blank template, or a program for one client when a client is picked.
-    $("newProgram").addEventListener("click", () => guard(() => {
-      const starters = getStarters();
-      openSheet({
-        title: fixed ? `New program for ${firstName(fixed)}` : "New program", submit: "Create template",
-        body: `<div class="field"><label for="npClient">Client</label><select id="npClient"><option value="">No client (template)</option>${fixed ? `<option value="${fixed.id}">${esc(fixed.name)}</option>` : clientOptions()}</select></div>
-          <p class="hint" id="npReplaces" hidden></p>
-          <div class="field" data-for-client hidden><label for="npFrom">Start from</label><select id="npFrom"><option value="">Blank program</option>${starters.map((s) => `<option value="${s.id}">${esc(s.name)} (${s.weeks} weeks)</option>`).join("")}</select></div>
-          ${nameField("npName")}
-          <div class="two"><div class="field"><label for="npWeeks">Length</label><select id="npWeeks">${weekOptions()}</select></div>
-          ${startField("npStart").replace('class="field"', 'class="field" data-for-client hidden')}</div>`,
-        setup: (form) => {
-          $("npClient").addEventListener("change", (e) => {
-            const id = e.target.value;
-            form.querySelectorAll("[data-for-client]").forEach((el) => { el.hidden = !id; });
-            $("npReplaces").hidden = !id;
-            $("npReplaces").textContent = replaces(id);
-            form.querySelector('[type="submit"]').textContent = id ? "Create program" : "Create template";
-          });
-          if (fixed) {
-            $("npClient").value = fixed.id;
-            $("npClient").dispatchEvent(new Event("change"));
-            $("npClient").parentElement.hidden = true;
+            markKept();
           }
-          $("npFrom").addEventListener("change", (e) => {
-            const chosen = find(starters, e.target.value);
-            if (chosen) { $("npName").value = chosen.name; $("npWeeks").value = chosen.weeks; }
-          });
-        },
-        onSubmit: () => {
-          const name = $("npName").value.trim();
-          const weeks = Number($("npWeeks").value);
-          const target = findClient($("npClient").value);
-          if (!name) return invalid($("npName"), "Name the program.");
-          if (!target) {
-            if (templateNameTaken(name)) return invalid($("npName"), "Another template already has that name.");
-            const template = { id: newId(), name, weeks, days: Array(weeks * 7).fill(null) };
-            if (!putTemplate(template)) return "Couldn't save. This browser's storage is full or blocked.";
-            showProgram("templates", template.id);
-            return toast(`${name} created. Add days from the library.`);
-          }
-          const wrong = badDate($("npStart"));
-          if (wrong) return wrong;
-          const from = find(starters, $("npFrom").value);
-          giveTo(target, { name, weeks, start: $("npStart").value, days: from ? fitDays(from.days, weeks) : Array(weeks * 7).fill(null) }, `${name} created for ${firstName(target)}`);
-        }
-      });
-    }));
-
-    $("assign").addEventListener("click", () => guard(() => {
-      if (!activeClients().length) return toast("There are no active clients to assign this to.");
-      const template = program();
-      openSheet({
-        title: `Assign ${template.name}`, submit: "Assign to client", small: true,
-        body: `<div class="field"><label for="asClient">Client</label><select id="asClient"><option value="">Pick a client</option>${clientOptions()}</select></div>
-          ${startField("asStart")}<p class="hint" id="asReplaces"></p><p class="hint">The client gets a copy. Changing it won't change this template.</p>`,
-        setup: () => $("asClient").addEventListener("change", (e) => { $("asReplaces").textContent = replaces(e.target.value); }),
-        onSubmit: () => {
-          const target = findClient($("asClient").value);
-          if (!target) return invalid($("asClient"), "Pick a client.");
-          const wrong = badDate($("asStart"));
-          if (wrong) return wrong;
-          giveTo(target, { ...template, start: $("asStart").value }, `${template.name} assigned to ${firstName(target)}`);
-        }
-      });
-    }));
-
-    $("deleteTemplate").addEventListener("click", () => guard(() => {
-      const template = program();
-      if (!dropTemplate(template.id)) return;
-      for (let i = undoStack.length - 1; i >= 0; i--) if (undoStack[i].mode === "templates" && undoStack[i].templateId === template.id) undoStack.splice(i, 1);
-      showProgram("templates");
-      toast(`${template.name} deleted`, () => guard(() => { putTemplate(template); showProgram("templates", template.id); }));
-    }));
-
-    $("saveTemplate").addEventListener("click", () => guard(() => openSheet({
-      title: "Save as template", submit: "Save template", small: true,
-      body: `<p class="hint">Saves a copy without the client or dates, to assign to others or pick in an invite.</p>${nameField("stName", program().name)}`,
-      onSubmit: () => {
-        const name = $("stName").value.trim();
-        if (!name) return invalid($("stName"), "Name the template.");
-        if (templateNameTaken(name)) return invalid($("stName"), "Another template already has that name.");
-        const { weeks, days } = program();
-        if (!putTemplate({ id: newId(), name, weeks, days })) return "Couldn't save. This browser's storage is full or blocked.";
-        toast(`${name} saved. Find it under Programs.`);
-      }
-    })));
+        });
+      }));
+    }
 
     /* ----- Library drawer: drag, or select then pick days ----- */
 
     const tools = templateTools(() => renderLibrary());
     function renderLibrary() {
       const library = getLibrary();
-      $("sideTabs").innerHTML = KINDS.map((k) => `<button type="button" data-tab="${k.id}" aria-pressed="${k.id === tab}">${k.label}</button>`).join("");
+      $("sideTabs").innerHTML = KINDS.map((k) => `<button type="button" data-tab="${k.id}" aria-pressed="${k.id === tab}" class="p-${k.pillar}">${icon(k.symbol)}${k.label}</button>`).join("");
       $("newTemplate").textContent = `New ${find(KINDS, tab).one}`;
       const tile = (kind, id, name, about) => `<div class="tpl${brush?.kind === kind && brush.id === id ? " picked" : ""}" draggable="true" data-kind="${kind}" data-id="${id}" data-name="${esc(name)}">
         <div class="tpl-main" role="button" tabindex="0" aria-pressed="${brush?.kind === kind && brush.id === id}"><b>${esc(name)}</b><small>${esc(about)}</small></div>
         ${kind === "rest" ? "" : `<div class="tpl-acts">${[["edit", "Edit", "edit"], ["duplicate", "Duplicate", "copy"], ["remove", "Delete", "trash"]].map(([act, label, symbol]) => `<button type="button" data-tool="${act}" aria-label="${label} ${esc(name)}" title="${label}">${icon(symbol)}</button>`).join("")}</div>`}</div>`;
       $("sideList").innerHTML = (tab === "workouts" ? tile("rest", "rest", "Rest day", "No training") : "")
-        + (library[tab].map((t) => tile(tab, t.id, t.name, templateSummary(tab, t, library))).join("") || '<p class="hint">Nothing here yet.</p>');
+        + (library[tab].map((t) => tile(tab, t.id, t.name, templateSummary(tab, t))).join("") || '<p class="hint">Nothing here yet.</p>');
     }
     // The library is always on screen, except on a phone, where the Library button opens it over the page.
     const setDrawer = (open) => {
@@ -2296,6 +2198,7 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
           const folded = closed.has(w + 1) && weekAt(w + 1);
           const from = folded && measure(folded);
           commit((p) => {
+            if (w + 1 === p.weeks) p.weeks += 1; // the last week of a build makes a new one
             for (let d = 0; d < 7; d++) p.days[(w + 1) * 7 + d] = clone(p.days[w * 7 + d]);
             closed.delete(w + 1);
           }, `Week ${w + 1} copied to week ${w + 2}`);
@@ -2306,6 +2209,14 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
         if (dirty && Math.floor(openDay / 7) === w + 1) return guard(duplicate); // it would replace the day being edited
         duplicate();
         return weeksBox.querySelector(`[data-w="${w}"] [data-dup]`)?.focus({ preventScroll: true });
+      }
+      if (e.target.closest("[data-drop]")) {
+        return guard(() => {
+          openDay = null;
+          closed = new Set([...closed].filter((n) => n !== w).map((n) => (n > w ? n - 1 : n)));
+          commit((p) => { p.weeks -= 1; p.days.splice(w * 7, 7); }, `Week ${w + 1} removed`);
+          (weekAt(w) ?? weekAt(w - 1)).querySelector(".week-toggle").focus({ preventScroll: true });
+        });
       }
       // The whole compact row opens a folded week, not just its title.
       if (e.target.closest(".week-toggle") || closed.has(w)) {
@@ -2337,7 +2248,7 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
     $("brush").addEventListener("click", (e) => { if (e.target.closest("button")) setBrush(null); });
     document.addEventListener("keydown", (e) => {
       if (document.querySelector("dialog[open]") || !weeksBox.getClientRects().length) return; // another tab of the profile is showing
-      if (e.key === "Escape" && !e.target.closest(".search")) {
+      if (e.key === "Escape") {
         if (brush) return setBrush(null);
         if (openDay !== null) {
           e.preventDefault(); // or the same key press would also close the question it opens
@@ -2354,9 +2265,8 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
       if (key === "v" && clipboard) { e.preventDefault(); apply(Number(day.dataset.i), clipboard); }
     });
 
-    settle();
-    resetView();
-    render();
+    if (fixed) { resetView(); render(); }
+    else start(find(getStarters(), new URLSearchParams(location.search).get("template")));
     renderLibrary();
     keepFresh(() => { render(); renderLibrary(); });
   }
@@ -2368,10 +2278,6 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
     const email = $("inviteEmail");
     const program = $("inviteProgram");
     const DAY = 864e5;
-    const SAMPLES = [
-      { name: "Theo Grant", email: "theo@example.com", program: "Strength Base", sentAt: Date.now() - 2 * DAY },
-      { name: "Alicia Moreno", email: "alicia@example.com", program: "First 5K", sentAt: Date.now() - 5 * DAY }
-    ];
     const past = (name, email, program, days, status) => ({ name, email, program, sentAt: Date.now() - days * DAY, status });
     const SAMPLE_HISTORY = [
       past("Nina Alvarez", "nina@example.com", "First 5K", 8, "Accepted"),
@@ -2383,7 +2289,6 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
       past("Grace Kim", "grace@example.com", "Back on Track", 52, "Expired"),
       past("Marcus Hill", "marcus@example.com", "Muscle Builder", 66, "Accepted")
     ];
-    const getInvites = () => load(KEYS.invites, SAMPLES);
     const getHistory = () => load(KEYS.history, SAMPLE_HISTORY);
     let show = "All";
     const MARKS = { Accepted: "M3 11l5 5L17 4", Expired: "M10 3v14M5 3h10M5 17h10", Canceled: "M5 5l10 10M15 5L5 15", Pending: "M5 10h.1M10 10h.1M15 10h.1" };
@@ -2402,32 +2307,19 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
       renderHistory();
       $("historyFilters").querySelector(`[data-status="${show}"]`).focus();
     });
-    const sameEmail = (a, b) => a.toLowerCase() === b.toLowerCase();
-
     program.innerHTML = `<option value="">Decide later</option>${getStarters().map((s) => `<option value="${esc(s.name)}">${esc(s.name)} (${s.weeks} weeks)</option>`).join("")}`;
 
     const setError = (id, message, input) => {
       $(id).textContent = message;
       message ? input.setAttribute("aria-invalid", "true") : input.removeAttribute("aria-invalid");
     };
-    const validEmail = (value) =>
-      /^[a-z0-9_%+'-]+(\.[a-z0-9_%+'-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(value);
-    const emailError = (value) => {
-      if (!value) return "Enter an email address.";
-      if (!validEmail(value)) return "Enter a full email address, like name@example.com.";
-      if (getInvites().some((i) => sameEmail(i.email, value))) return "That email already has a pending invite.";
-      const known = allClients().find((c) => sameEmail(c.email, value));
-      if (known) return isArchived(known) ? "That email belongs to an archived client. Restore them from the Clients page." : "That email belongs to a client you already coach.";
-      return "";
-    };
-
     const render = () => {
       renderHistory();
       const invites = getInvites();
       $("inviteCount").textContent = invites.length || "";
       $("inviteList").innerHTML = invites.map((i) => `<li class="invite-card" data-email="${esc(i.email)}">
         <div class="who"><div><strong>${esc(i.name)}</strong><small>${esc(i.email)}</small></div></div>
-        <p>${i.program ? `Starts on ${esc(i.program)}` : "Program not picked yet"}<span>${i.sentAt ? `${i.resent ? "Resent" : "Invited"} ${ago(i.sentAt).toLowerCase()}` : "Invited earlier"}</span></p>
+        <p>${i.program ? `Starts on ${esc(i.program)}${i.start ? `, <span class="when">${shortDate(i.start)}</span>` : ""}` : "Program not picked yet"}<span>${i.sentAt ? `${i.resent ? "Resent" : "Invited"} ${ago(i.sentAt).toLowerCase()}` : "Invited earlier"}</span></p>
         <div class="actions"><button class="btn quiet" type="button" data-act="resend" aria-label="Resend invite to ${esc(i.name)}">Resend</button><button class="btn quiet" type="button" data-act="cancel" aria-label="Cancel invite for ${esc(i.name)}">Cancel</button></div>
       </li>`).join("") || '<li class="empty">No pending invites. Add someone and they show up here.</li>';
     };
@@ -2440,7 +2332,7 @@ ${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
       setError("emailError", badEmail, email);
       if (!person.name) return name.focus();
       if (badEmail) return email.focus();
-      if (!save(KEYS.invites, [person, ...getInvites()])) return;
+      if (!addInvite(person)) return;
       e.target.reset();
       render();
       toast(`${person.name} added to pending invites`);
