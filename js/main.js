@@ -10,11 +10,10 @@
   const clone = (value) => (value == null ? null : JSON.parse(JSON.stringify(value)));
   const newId = () => `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   const firstName = (client) => client.name.split(" ")[0];
-  const initials = (name) => {
-    const words = name.trim().split(/\s+/);
-    return ([...words[0]][0] + (words.length > 1 ? [...words[words.length - 1]][0] : "")).toUpperCase();
-  };
-  const avatar = (name) => `<span class="avatar" aria-hidden="true">${esc(initials(name))}</span>`;
+  // Only clients with a photo get a picture. Without one, nothing takes its place.
+  const avatar = (client) => (client.photo ? `<img class="avatar" src="${esc(client.photo)}" alt="">` : "");
+  // A photo that can't be loaded is removed, so it doesn't leave a broken image behind.
+  document.addEventListener("error", (e) => { if (e.target.matches?.("img.avatar")) e.target.remove(); }, true);
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   // Days are local "YYYY-MM-DD" strings, so they roll over at the user's midnight.
@@ -136,30 +135,31 @@
   /* ================= Sample clients ================= */
 
   // past: completion % for the previous six days. share: how much of today is done before anyone checks anything.
-  // weak: the pillar this client misses most. weights: one per week, latest last. chat: [from, hours ago, text].
+  // photo: optional, the address of a profile picture; leave it empty to show just the name.
+  // seen: hours since they last checked something off. weak: the pillar this client misses most. weights: one per week, latest last. chat: [from, hours ago, text].
   const CLIENTS = [
-    { id: "maya-torres", name: "Maya Torres", their: "her", email: "maya@example.com", program: "p-strength", week: 3, mood: "fired-up", past: [92, 100, 85, 90, 100, 88], share: 0.8, weak: "tasks",
+    { id: "maya-torres", name: "Maya Torres", photo: "", seen: 1, their: "her", email: "maya@example.com", program: "p-strength", week: 3, mood: "fired-up", past: [92, 100, 85, 90, 100, 88], share: 0.8, weak: "tasks",
       weights: [148.2, 147.9, 148.4, 148.8, 149.1, 149, 149.6, 150.1],
       chat: [["coach", 78, "New block starts Monday. Heavier squats, fewer reps."], ["client", 76, "Yes! I've been waiting for this."], ["client", 30, "155 moved so well today."], ["coach", 28, "Saw it. We go to 160 next week."]] },
-    { id: "devon-brooks", name: "Devon Brooks", email: "devon@example.com", program: "p-back", week: 2, mood: "low", past: [60, 45, 30, 50, 20, 35], share: 0.25, weak: "training",
+    { id: "devon-brooks", name: "Devon Brooks", photo: "", seen: 5, email: "devon@example.com", program: "p-back", week: 2, mood: "low", past: [60, 45, 30, 50, 20, 35], share: 0.25, weak: "training",
       weights: [212.4, 212.8, 213.1, 212.6, 213.5, 214, 214.2, 214.6],
       chat: [["client", 170, "First workout done. Sore already."], ["coach", 168, "That's normal. Walk tomorrow, it helps."], ["coach", 52, "How did the week go?"], ["client", 20, "Work has been brutal and I missed both workouts. Not sure how to get back into it."]] },
-    { id: "priya-nair", name: "Priya Nair", email: "priya@example.com", program: "p-lean", week: 5, mood: "good", past: [80, 75, 90, 70, 85, 80], share: 0.6, weak: "nutrition",
+    { id: "priya-nair", name: "Priya Nair", photo: "", seen: 2, email: "priya@example.com", program: "p-lean", week: 5, mood: "good", past: [80, 75, 90, 70, 85, 80], share: 0.6, weak: "nutrition",
       weights: [161.8, 161, 160.2, 159.9, 158.8, 158.1, 157.6, 156.9],
       chat: [["coach", 98, "Protein was a little low this week. Try the cottage cheese snack."], ["client", 96, "Will do. The apple with it is so good."], ["client", 3, "Down another pound! Can I swap the wrap at lunch for leftovers?"]] },
-    { id: "marcus-hill", name: "Marcus Hill", email: "marcus@example.com", program: "p-muscle", week: 9, mood: "okay", past: [70, 82, 64, 75, 90, 72], share: 0.55, weak: "tasks",
+    { id: "marcus-hill", name: "Marcus Hill", photo: "", seen: 4, email: "marcus@example.com", program: "p-muscle", week: 9, mood: "okay", past: [70, 82, 64, 75, 90, 72], share: 0.55, weak: "tasks",
       weights: [184.5, 185.1, 185.4, 186, 186.2, 186.9, 187.3, 187.8],
       chat: [["coach", 122, "How's the shoulder after bench?"], ["client", 75, "Shoulder feels fine again."], ["coach", 74, "Good. Keep the warm-up sets slow."]] },
-    { id: "elena-rossi", name: "Elena Rossi", email: "elena@example.com", program: "p-5k", week: 6, mood: "good", past: [100, 95, 88, 100, 92, 100], share: 1, weak: "nutrition",
+    { id: "elena-rossi", name: "Elena Rossi", photo: "", seen: 1, email: "elena@example.com", program: "p-5k", week: 6, mood: "good", past: [100, 95, 88, 100, 92, 100], share: 1, weak: "nutrition",
       weights: [134.2, 134, 133.6, 133.9, 133.4, 133.1, 133.2, 132.8],
       chat: [["coach", 100, "Tomorrow is the long one. Slow enough to talk."], ["client", 50, "Ran 25 minutes without stopping!"], ["coach", 49, "That's a huge milestone. Proud of you."]] },
-    { id: "sam-whitaker", name: "Sam Whitaker", email: "sam@example.com", program: "p-lean", week: 2, mood: "rough", past: [55, 62, 40, 48, 30, 25], share: 0.1, weak: "nutrition",
+    { id: "sam-whitaker", name: "Sam Whitaker", photo: "", seen: 9, email: "sam@example.com", program: "p-lean", week: 2, mood: "rough", past: [55, 62, 40, 48, 30, 25], share: 0.1, weak: "nutrition",
       weights: [198.6, 198.9, 198.2, 198.8, 199.4, 199.1, 199.8, 200.3],
       chat: [["coach", 190, "Welcome to the new block. Start easy."], ["client", 188, "Thanks coach, I'll try."], ["coach", 70, "Haven't heard from you in a few days. Everything OK?"]] },
-    { id: "jordan-blake", name: "Jordan Blake", email: "jordan@example.com", program: "p-strength", week: 8, mood: "fired-up", past: [88, 94, 80, 100, 90, 86], share: 0.7, weak: "tasks",
+    { id: "jordan-blake", name: "Jordan Blake", photo: "", seen: 3, email: "jordan@example.com", program: "p-strength", week: 8, mood: "fired-up", past: [88, 94, 80, 100, 90, 86], share: 0.7, weak: "tasks",
       weights: [176, 176.4, 176.3, 177, 177.2, 177.6, 177.5, 178.1],
       chat: [["client", 54, "Deadlift felt light. What's after this block?"], ["coach", 53, "Something fun. I'll send it this week."], ["coach", 26, "Last week of this block. Finish strong."]] },
-    { id: "nina-alvarez", name: "Nina Alvarez", email: "nina@example.com", program: "p-5k", week: 1, mood: "good", past: [70, 78, 85, 74, 80, 88], share: 0.5, weak: "tasks",
+    { id: "nina-alvarez", name: "Nina Alvarez", photo: "", seen: 2, email: "nina@example.com", program: "p-5k", week: 1, mood: "good", past: [70, 78, 85, 74, 80, 88], share: 0.5, weak: "tasks",
       weights: [142.6, 142.9, 142.3, 142, 142.1, 141.8, 141.5, 141.4],
       chat: [["coach", 56, "Welcome to RIUP! Your first run is Tuesday."], ["client", 55, "Nervous but ready."], ["client", 6, "First intervals done. My calves are toast, is that normal?"]] }
   ];
@@ -188,7 +188,7 @@
 
   /* ================= Storage ================= */
 
-  const KEYS = { programs: "riup.programs", library: "riup.library", starters: "riup.starters", log: "riup.log", moods: "riup.moods", messages: "riup.messages", invites: "riup.invites", history: "riup.inviteHistory", read: "riup.read", frozen: "riup.scores", planning: "riup.planning", archived: "riup.archived", deleted: "riup.deleted" };
+  const KEYS = { programs: "riup.programs", library: "riup.library", starters: "riup.starters", log: "riup.log", moods: "riup.moods", messages: "riup.messages", invites: "riup.invites", history: "riup.inviteHistory", read: "riup.read", frozen: "riup.scores", planning: "riup.planning", archived: "riup.archived", deleted: "riup.deleted", past: "riup.pastPrograms" };
 
   const load = (key, fallback) => {
     try {
@@ -265,7 +265,7 @@
   const deleteClient = (client) => {
     if (!save(KEYS.deleted, [...load(KEYS.deleted, []), client.id])) return false;
     setArchived(client, false);
-    [KEYS.programs, KEYS.messages, KEYS.read, KEYS.log, KEYS.moods, KEYS.frozen].forEach((key) => {
+    [KEYS.programs, KEYS.messages, KEYS.read, KEYS.log, KEYS.moods, KEYS.frozen, KEYS.past].forEach((key) => {
       const data = load(key, null);
       if (data) save(key, Object.fromEntries(Object.entries(data).filter(([id]) => id !== client.id && !id.endsWith(`|${client.id}`))));
     });
@@ -277,12 +277,12 @@
   const getMessages = (client) => load(KEYS.messages, {})[client.id]
     ?? client.chat.map(([from, hours, text]) => ({ from, text, at: Date.now() - hours * 36e5 }));
 
-    // A conversation is waiting when the client spoke last, and unread until the coach opens it.
+  // A conversation is waiting when the client spoke last, and unread until the coach opens it.
   const waitingOn = (client) => { const last = getMessages(client).at(-1); return last?.from === "client" ? last : null; };
   const isUnread = (client) => { const last = waitingOn(client); return !!last && last.at > (load(KEYS.read, {})[client.id] ?? 0); };
   const sendMessage = (client, text) => saveIn(KEYS.messages, client.id, [...getMessages(client), { from: "coach", text, at: Date.now() }]);
 
-/* ================= Plan maths ================= */
+  /* ================= Plan maths ================= */
 
   const PILLARS = [["training", "Training", "train"], ["nutrition", "Nutrition", "eat"], ["tasks", "Tasks", "tasks"]];
 
@@ -369,6 +369,73 @@
   };
   const averageScores = (scores) => Object.fromEntries(["overall", ...PILLARS.map(([key]) => key)].map((key) => [key, average(scores.map((s) => s?.[key]))]));
 
+  /* ----- A client's history ----- */
+
+  // The program that was running on a date. When a program is replaced, the old one is kept for its history.
+  const checkIns = (client) => {
+    const runs = [...(load(KEYS.past, {})[client.id] ?? []).map(updateDays), getProgram(client)]
+      .map((p) => ({ ...p, from: p.since > p.start ? p.since : p.start, until: p.until ?? addDays(p.start, p.days.length) }));
+    const first = runs.map((p) => p.from).sort()[0];
+    const list = [];
+    for (let date = today(), n = 0; date >= first && n < 400; date = addDays(date, -1), n++) {
+      const program = runs.findLast((p) => date >= p.from && date < p.until);
+      const score = program && scoreDay(client, date, program);
+      if (!score) continue;
+      const i = daysBetween(program.start, date);
+      list.push({ date, program, score, day: program.days[i], week: Math.floor(i / 7) + 1, mood: moodOn(client, date, score), weight: weightOn(client, date), note: noteOn(client, date, score) });
+    }
+    return list; // newest first
+  };
+  const keepProgram = (client, program, until) => saveIn(KEYS.past, client.id, [...(load(KEYS.past, {})[client.id] ?? []), { ...program, until }]);
+  const dropKept = (client) => saveIn(KEYS.past, client.id, (load(KEYS.past, {})[client.id] ?? []).slice(0, -1));
+
+  const moodOn = (client, date, score) => (date === today() ? getMood(client) : find(MOODS, load(KEYS.moods, {})[dayKey(client.id, date)])
+    ?? find(MOODS, score.overall >= 90 ? "fired-up" : score.overall >= 75 ? "good" : score.overall >= 55 ? "okay" : score.overall >= 35 ? "low" : "rough"));
+  const noteOn = (client, date, score) => {
+    if (date === today()) return "";
+    const notes = NOTES.find(([least]) => score.overall >= least)[1];
+    return notes[Math.floor(rand(`${client.id}|${date}|note`) * notes.length)];
+  };
+
+  // Sample weigh-ins: the weekly numbers, counted back from today, with small daily swings in between.
+  const weightOn = (client, date) => {
+    const back = daysBetween(date, today());
+    if (back < 0 || back > Math.max(49, client.week * 7 + 28)) return null;
+    const last = client.weights.length - 1;
+    const weekly = (k) => (k <= last ? client.weights[last - k] : client.weights[0] - ((client.weights[last] - client.weights[0]) / last) * 0.4 * (k - last) + (rand(`${client.id}|${k}|weight`) - 0.5) * 0.8);
+    const k = Math.floor(back / 7);
+    const part = (back % 7) / 7;
+    const swing = part ? (rand(`${client.id}|${back}|swing`) - 0.5) * 0.7 : 0;
+    return Math.round((weekly(k) * (1 - part) + weekly(k + 1) * part + swing) * 10) / 10;
+  };
+  // Oldest first, from a date or from the first one there is.
+  const weighIns = (client, from = "") => {
+    const list = [];
+    for (let date = today(), value = weightOn(client, date); value !== null && date >= from; date = addDays(date, -1), value = weightOn(client, date)) list.unshift({ date, value });
+    return list;
+  };
+
+  // The last sign of life: a check-off or a message.
+  const lastCheckIn = (client) => Math.max(Date.now() - client.seen * 36e5, getMessages(client).findLast((m) => m.from === "client")?.at ?? 0);
+  // The next workout that isn't finished yet: [name, when]
+  const nextUp = (client) => {
+    const { start, days } = getProgram(client);
+    const now = daysBetween(start, today());
+    const done = scoreDay(client, today())?.training === 100;
+    const i = days.findIndex((d, n) => d?.workout && (n > now || (n === now && !done)));
+    if (i < 0) return null;
+    const date = addDays(start, i);
+    return [days[i].workout.name, i === now ? "today" : i === now + 1 ? "tomorrow" : i - now < 7 ? fmt(date, { weekday: "long" }) : shortDate(date)];
+  };
+
+  // Where a program is in its run, for example "Week 2 of 4".
+  const placeOf = (p) => {
+    const i = daysBetween(p.start, today());
+    return i < 0 ? "Not started yet" : i >= p.weeks * 7 ? "Finished" : `Week ${Math.floor(i / 7) + 1} of ${p.weeks}`;
+  };
+  // The scores of the days that are over, for one week or the whole program.
+  const pastScores = (client, p, from = 0, to = p.days.length) => p.days.slice(from, to).map((_, i) => addDays(p.start, from + i)).filter((date) => date < today()).map((date) => scoreDay(client, date, p));
+
   const AT_RISK_BELOW = 60;
   const summarize = (client) => {
     const week = lastWeek(client);
@@ -438,21 +505,20 @@
     });
     setup?.(form);
     dialog.showModal();
-    (form.querySelector("input, select") ?? form.querySelector("footer [data-close]")).focus();
+    ([...form.querySelectorAll("input, select, textarea")].find((el) => el.getClientRects().length) ?? form.querySelector("footer [data-close]")).focus();
   }
   const invalid = (input, message) => { input.setAttribute("aria-invalid", "true"); return message; };
 
+  const toneOf = (value) => (value === null ? "" : value >= 80 ? "good" : value >= 50 ? "fair" : "poor");
   // A small bar for one pillar: green from 80%, yellow from 50%, red below. The number is always beside it.
   const pillarBar = ([key, label, symbol], value, showLabel, empty = "None") => {
-    const tone = value === null ? "" : value >= 80 ? "good" : value >= 50 ? "fair" : "poor";
-    return `<span class="pillar ${tone}" title="${label}">${icon(symbol)}<span class="${showLabel ? "pillar-name" : "visually-hidden"}">${label}</span><span class="pillar-bar" aria-hidden="true"><i style="width:${value ?? 0}%"></i></span><span class="pillar-value">${value === null ? empty : `${value}%`}</span></span>`;
+    return `<span class="pillar ${toneOf(value)}" title="${label}">${icon(symbol)}<span class="${showLabel ? "pillar-name" : "visually-hidden"}">${label}</span><span class="pillar-bar" aria-hidden="true"><i style="width:${value ?? 0}%"></i></span><span class="pillar-value">${value === null ? empty : `${value}%`}</span></span>`;
   };
 
   // The same score as a colored dot. The number is in the tooltip and read out by screen readers.
   const pillarDot = ([key, label], value) => {
-    const tone = value === null ? "" : value >= 80 ? "good" : value >= 50 ? "fair" : "poor";
     const said = `${label} ${value === null ? "none" : `${value}%`}`;
-    return `<span class="dot ${tone}" title="${said}"><span class="visually-hidden">${said}</span></span>`;
+    return `<span class="dot ${toneOf(value)}" title="${said}"><span class="visually-hidden">${said}</span></span>`;
   };
 
   const bubbles = (client, messages) => messages.map((m) => `<li${m.from === "coach" ? ' class="coach-msg"' : ""}><span class="visually-hidden">${m.from === "coach" ? "You" : esc(firstName(client))}: </span>${esc(m.text)}<time>${ago(m.at)}</time></li>`).join("");
@@ -471,6 +537,103 @@
       if (e.target.id === "messageText" && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     });
   };
+
+  // A line over time. Pointing at it, or the arrow keys, shows the date and value of the nearest point.
+  // ticks: [value, label] pairs for the left side. say: how a value reads.
+  function trend(box, points, { name, say, ticks = [], height = 100, dots = false, end = "Today" }) {
+    const width = box.clientWidth;
+    if (!width) return;
+    if (!points.length) { box.innerHTML = '<p class="hint">Nothing to show for this period yet.</p>'; return; }
+    const values = [...points.map((p) => p.value), ...ticks.map((t) => t[0])];
+    const low = Math.min(...values);
+    const span = Math.max(...values) - low || 1;
+    const left = ticks.length ? 68 : 7;
+    const right = width - 7;
+    const base = height - 22;
+    const last = points.length - 1;
+    const total = daysBetween(points[0].date, points[last].date);
+    const x = (i) => (total ? left + (daysBetween(points[0].date, points[i].date) / total) * (right - left) : (left + right) / 2);
+    const y = (v) => base - 12 - ((v - low) / span) * (base - 24);
+    box.innerHTML = `<svg viewBox="0 0 ${width} ${height}" style="height:${height}px" role="img" tabindex="0" aria-label="${name}, ${shortDate(points[0].date)}: ${say(points[0].value)}, ${shortDate(points[last].date)}: ${say(points[last].value)}. Use the arrow keys to read each day.">
+      ${ticks.map(([v, label]) => `<line class="grid" x1="${left}" x2="${width}" y1="${y(v)}" y2="${y(v)}"/><text x="0" y="${y(v) + 5}">${label}</text>`).join("")}
+      <line class="base" x1="${ticks.length ? left : 0}" x2="${width}" y1="${base}" y2="${base}"/>
+      <line class="cross" y1="4" y2="${base}" visibility="hidden"/>
+      <path class="line" d="${points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(p.value).toFixed(1)}`).join("")}"/>
+      ${dots ? points.map((p, i) => `<circle class="small-dot" cx="${x(i)}" cy="${y(p.value)}" r="3"/>`).join("") : ""}
+      <circle class="dot" cx="${x(last)}" cy="${y(points[last].value)}" r="5"/>
+      ${total ? `<text x="${left}" y="${height - 5}">${shortDate(points[0].date)}</text>` : ""}<text x="${right}" y="${height - 5}" text-anchor="end">${points[last].date === today() ? end : shortDate(points[last].date)}</text>
+    </svg><div class="tip" role="status" hidden></div>`;
+    const svg = box.querySelector("svg");
+    const [cross, dot, tip] = [".cross", ".dot", ".tip"].map((s) => box.querySelector(s));
+    let at = last;
+    const point = (i, on) => {
+      at = i;
+      dot.setAttribute("cx", x(i));
+      dot.setAttribute("cy", y(points[i].value));
+      cross.setAttribute("x1", x(i));
+      cross.setAttribute("x2", x(i));
+      cross.setAttribute("visibility", on ? "visible" : "hidden");
+      tip.hidden = !on;
+      if (!on) return;
+      tip.textContent = `${dayDate(points[i].date)}: ${say(points[i].value)}`;
+      const half = tip.offsetWidth / 2;
+      tip.style.left = `${Math.min(Math.max(x(i), half), width - half)}px`;
+      tip.style.top = `${Math.max(y(points[i].value) - 44, -14)}px`;
+    };
+    const follow = (e) => {
+      const px = e.clientX - svg.getBoundingClientRect().left;
+      point(points.reduce((best, _, i) => (Math.abs(x(i) - px) < Math.abs(x(best) - px) ? i : best), 0), true);
+    };
+    svg.addEventListener("pointermove", follow);
+    svg.addEventListener("pointerdown", follow);
+    svg.addEventListener("pointerleave", () => point(last, false));
+    svg.addEventListener("blur", () => point(last, false));
+    svg.addEventListener("keydown", (e) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      point(tip.hidden ? at : Math.min(Math.max(at + step, 0), last), true);
+    });
+  }
+  const pounds = (v) => `${v.toFixed(1)} lb`;
+
+  // The "..." menu with Archive and Delete, in the side panel and on a client's page.
+  const menuHtml = (client) => `<button class="icon-btn" type="button" popovertarget="clientMenu" aria-label="More actions for ${esc(client.name)}">${icon("more")}</button>
+          <div class="menu" id="clientMenu" popover>
+            <button type="button" data-menu="archive">${isArchived(client) ? "Restore client" : "Archive client"}</button>
+            <button class="risk" type="button" data-menu="delete">Delete client</button>
+          </div>`;
+  // archived runs after either change and again after Undo; deleted runs once the client is gone.
+  function wireMenu(root, getClient, { archived, deleted }) {
+    root.addEventListener("click", (e) => {
+      const act = e.target.closest("[data-menu]")?.dataset.menu;
+      if (!act) return;
+      $("clientMenu").hidePopover();
+      const target = getClient();
+      if (act === "archive") {
+        const away = !isArchived(target);
+        if (!setArchived(target, away)) return;
+        archived(false);
+        showUnread();
+        return toast(`${target.name} ${away ? "archived" : "restored"}`, () => { setArchived(target, !away); archived(true); showUnread(); });
+      }
+      openSheet({
+        title: `Delete ${target.name}?`, submit: "Delete", small: true, danger: true,
+        body: `<p>This removes ${target.their ?? "their"} program, history and messages. This can't be undone.</p>`,
+        onSubmit: () => {
+          if (!deleteClient(target)) return "Couldn't delete. This browser's storage is full or blocked.";
+          deleted(target);
+        }
+      });
+    });
+    // The menu opens under its button.
+    root.addEventListener("beforetoggle", (e) => {
+      if (e.target.id !== "clientMenu" || e.newState !== "open") return;
+      const box = root.querySelector("[popovertarget]").getBoundingClientRect();
+      e.target.style.top = `${box.bottom + 2}px`;
+      e.target.style.right = `${document.documentElement.clientWidth - box.right}px`;
+    }, true);
+  }
 
   function showUnread() {
     const link = document.querySelector('.nav a[href="messages.html"]');
@@ -522,7 +685,7 @@
     const choose = (id) => {
       input.value = "";
       close();
-      leaveGuard(() => { location.href = `index.html?client=${id}`; });
+      leaveGuard(() => { location.href = `client.html?id=${id}`; });
     };
     input.addEventListener("input", () => { active = 0; draw(); });
     input.addEventListener("focus", draw);
@@ -552,8 +715,6 @@
 
   /* ================= Clients ================= */
 
-  let openClient = () => {};
-
   function sparkline(values) {
     const x = (i) => 3 + i * (86 / 6);
     const y = (v) => 27 - v * 0.24;
@@ -564,65 +725,40 @@
     return `<svg class="spark" viewBox="0 0 92 30" role="img" aria-label="${label}"><title>${label}</title><path d="${d}"/>${end < 0 ? "" : `<circle cx="${x(end)}" cy="${y(values[end])}" r="5"/>`}</svg>`;
   }
 
-  function initClients() {
+  // The client table, on the dashboard and the Clients page. There a name opens the side panel or the profile.
+  function initRoster({ profiles, redrawn }) {
     let filter = "all";
-    const hour = new Date().getHours();
-    $("greeting").textContent = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}, Coach Sam`;
-
-    const attentionCard = ({ client, avg, status, waiting }, endsIn) => {
-      const lines = [];
-      if (status === "at-risk") lines.push(`<span class="why risk">At risk, 7-day average ${avg}%</span>`);
-      if (waiting) lines.push(`<span class="why">Needs a reply, ${ago(waiting.at).toLowerCase()}</span><span class="quote">"${esc(waiting.text)}"</span>`);
-      if (endsIn !== null) lines.push(`<span class="why">${endsIn < 0 ? "Program finished" : `Program ends ${endsIn === 0 ? "today" : `in ${plural(endsIn, "day")}`}`}. Plan what's next.</span>`);
-      return lines.length ? `<li><button type="button" data-client="${client.id}">${avatar(client.name)}<span><strong>${esc(client.name)}</strong>${lines.join("")}</span></button></li>` : "";
-    };
 
     const row = ({ client, week, avg, percent, status }) => {
       const mood = getMood(client);
+      const next = nextUp(client);
+      const open = (classes, label, inside) => (profiles ? `<a class="${classes}" href="client.html?id=${client.id}"${label}>${inside}</a>` : `<button class="${classes}" type="button" data-client="${client.id}"${label}>${inside}</button>`);
       return `<li class="client-row ${isArchived(client) ? "archived" : status}">
-        <div class="who">${avatar(client.name)}<div><button class="row-open" type="button" data-client="${client.id}">${esc(client.name)}</button><small>${esc(programText(client))}</small></div></div>
-        <div class="today-cell">${percent === null ? '<span class="hint">Nothing planned</span>' : `<b>${percent}%</b><span class="bar" aria-hidden="true"><i style="width:${percent}%"></i></span><span class="visually-hidden">done today</span>`}</div>
-        <div class="week-cell">${sparkline(week)}<span>${avg === null ? "No data" : `${avg}%`}<span class="visually-hidden"> average</span></span></div>
-        <div class="mood-cell">${face(mood)}${mood.label}</div>
+        <div class="who">${avatar(client)}<div>${open("row-open", "", esc(client.name))}<small>${esc(programText(client))}</small></div></div>
+        <div class="today-cell"><span class="cell-name">Today </span>${percent === null ? '<span class="hint">Nothing planned</span>' : `<b>${percent}%</b><span class="bar" aria-hidden="true"><i style="width:${percent}%"></i></span><span class="visually-hidden">done today</span>`}</div>
+        <div class="week-cell"><span class="cell-name">Last 7 days </span>${sparkline(week)}<span>${avg === null ? "No data" : `${avg}%`}<span class="visually-hidden"> average</span></span></div>
+        <div class="mood-cell" title="${mood.label}"><b class="cell-name">Mood </b>${face(mood)}<span>${mood.label}</span></div>
         ${isArchived(client) ? `<button class="outline" type="button" data-restore="${client.id}" aria-label="Restore ${esc(client.name)}">Restore</button>` : statusTag(status)}
-        <button class="outline view" type="button" data-client="${client.id}" aria-label="View client ${esc(client.name)}">View client</button>
+        <div class="seen-cell"><span class="cell-name">Last check-in </span>${ago(lastCheckIn(client))}</div>
+        <div class="next-cell"><span class="cell-name">Next up </span>${next ? `${esc(next[0])}, <span class="when">${next[1]}</span>` : '<span class="hint">Nothing planned</span>'}</div>
+        ${open("outline view", ` aria-label="View client ${esc(client.name)}"`, 'View<span class="view-more"> client</span>')}
       </li>`;
     };
 
     const render = () => {
-      // Say which days the numbers cover, and when they were last worked out.
       const from = addDays(today(), -6);
       const sameMonth = from.slice(0, 7) === today().slice(0, 7);
-      $("asOfDate").textContent = `Today, ${fmt(today(), { weekday: "long", month: "long", day: "numeric" })}`;
-      $("asOfTime").textContent = `Updated ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
       $("todayHead").innerHTML = `Today <span class="when">${shortDate(today())}</span>`;
       $("weekHead").innerHTML = `Last 7 days <span class="when">${shortDate(from)} to ${sameMonth ? toDate(today()).getDate() : shortDate(today())}</span>`;
-
       const all = activeClients().map(summarize);
-      const atRisk = all.filter((r) => r.status === "at-risk");
-      const waiting = all.filter((r) => r.waiting);
-      $("stats").innerHTML = [
-        ["Active clients", all.length],
-        ["Avg completion this week", `${average(all.map((r) => r.avg)) ?? 0}%`],
-        ["At risk", atRisk.length],
-        ["Check-ins waiting", waiting.length]
-      ].map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("");
-
-      const urgency = (r) => (r.status === "at-risk" ? 2 : 0) + (r.waiting ? 1 : 0);
-      const cards = [...all].sort((a, b) => urgency(b) - urgency(a)).map((r) => {
-        const { start, weeks } = getProgram(r.client);
-        const left = daysBetween(today(), addDays(start, weeks * 7 - 1));
-        return attentionCard(r, left < 7 ? left : null);
-      }).join("");
-      $("attentionList").innerHTML = cards || `<li class="all-clear">${all.length ? "Nobody needs you right now. Everyone is on track and answered." : "No active clients right now."}</li>`;
-
       const query = $("rosterSearch").value.trim();
       const archived = filter === "archived";
       $("rosterTitle").textContent = archived ? "Archived clients" : "Active clients";
       const pool = archived ? allClients().filter(isArchived).map(summarize) : all;
       const shown = pool.filter((r) => (filter === "all" || archived || r.status === filter) && r.client.name.toLowerCase().includes(query.toLowerCase()));
       const group = { all: "", "on-track": " in On track", "at-risk": " in At risk", archived: " in Archived" }[filter];
-      $("roster").innerHTML = shown.map(row).join("") || `<li class="none-row">${query ? `No client matches "${esc(query)}"${group}.` : archived ? "No archived clients. Archive someone from the menu in their side panel." : "No clients in this group right now."}</li>`;
+      $("roster").innerHTML = shown.map(row).join("") || `<li class="none-row">${query ? `No client matches "${esc(query)}"${group}.` : archived ? "No archived clients. Archive someone from the menu in their profile." : "No clients in this group right now."}</li>`;
+      redrawn?.(all);
     };
 
     $("rosterSearch").value = "";
@@ -634,23 +770,91 @@
       pressOnly($("filters"), button);
       render();
     });
-    $("main").addEventListener("click", (e) => {
+    $("roster").addEventListener("click", (e) => {
       const restore = e.target.closest("[data-restore]");
-      if (restore) {
-        const client = findClient(restore.dataset.restore);
-        if (client && !setArchived(client, false)) return;
-        render();
-        showUnread();
-        if (client) toast(`${client.name} restored`);
-        return $("filters").querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
-      }
-      const button = e.target.closest("[data-client]");
-      if (button) openClient(button.dataset.client);
+      if (!restore) return;
+      const client = findClient(restore.dataset.restore);
+      if (client && !setArchived(client, false)) return;
+      render();
+      showUnread();
+      if (client) toast(`${client.name} restored`);
+      $("filters").querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
     });
-
-    openClient = initPanel(render);
     render();
     keepFresh(render);
+    return render;
+  }
+
+  const initClients = () => initRoster({ profiles: true });
+
+  function initDashboard() {
+    const hour = new Date().getHours();
+    $("greeting").textContent = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}, Coach Sam`;
+
+    // One line per client: why they need you, and the most useful thing to do about it.
+    const attentionRow = ({ client, avg, status, waiting }, endsIn) => {
+      const risk = status === "at-risk";
+      if (!risk && !waiting && endsIn === null) return "";
+      const wrote = getMessages(client).at(-1);
+      const why = [
+        risk && `<span class="risk">At risk, ${avg}% over 7 days</span>`,
+        waiting ? `Wrote ${ago(waiting.at).toLowerCase()}: "${esc(waiting.text)}"` : risk && wrote && `You wrote ${ago(wrote.at).toLowerCase()}`,
+        endsIn !== null && (endsIn < 0 ? "Program finished" : `Program ends ${endsIn === 0 ? "today" : `in ${plural(endsIn, "day")}`}`)
+      ].filter(Boolean).join(" · ");
+      const label = (text) => `aria-label="${text}, ${esc(client.name)}"`;
+      const action = waiting ? `<button class="outline" type="button" data-write="reply" data-id="${client.id}" ${label("Reply")}>Reply</button>`
+        : risk ? `<button class="outline" type="button" data-write="nudge" data-id="${client.id}" ${label("Nudge")}>Nudge</button>`
+        : `<a class="outline" href="client.html?id=${client.id}&amp;tab=program" ${label("Plan next")}>Plan next</a>`;
+      return `<li>${avatar(client)}<button class="attention-name" type="button" data-client="${client.id}">${esc(client.name)}</button><p>${why}</p>${action}</li>`;
+    };
+
+    const redrawn = (all) => {
+      // Say which day the numbers cover, and when they were last worked out.
+      $("asOfDate").textContent = `Today, ${fmt(today(), { weekday: "long", month: "long", day: "numeric" })}`;
+      $("asOfTime").textContent = `Updated ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+      $("stats").innerHTML = [
+        ["Active clients", all.length],
+        ["Avg completion this week", `${average(all.map((r) => r.avg)) ?? 0}%`],
+        ["At risk", all.filter((r) => r.status === "at-risk").length],
+        ["Check-ins waiting", all.filter((r) => r.waiting).length]
+      ].map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("");
+      const urgency = (r) => (r.status === "at-risk" ? 2 : 0) + (r.waiting ? 1 : 0);
+      const rows = [...all].sort((a, b) => urgency(b) - urgency(a)).map((r) => {
+        const { start, weeks } = getProgram(r.client);
+        const left = daysBetween(today(), addDays(start, weeks * 7 - 1));
+        return attentionRow(r, left < 7 ? left : null);
+      }).join("");
+      $("attentionList").innerHTML = rows || `<li class="all-clear">${all.length ? "Nobody needs you right now. Everyone is on track and answered." : "No active clients right now."}</li>`;
+    };
+
+    const render = initRoster({ profiles: false, redrawn });
+    const openClient = initPanel(render);
+
+    // Reply and Nudge send a message without leaving the page.
+    const write = (client, kind) => {
+      const name = firstName(client);
+      const waiting = waitingOn(client);
+      openSheet({
+        title: kind === "reply" ? `Reply to ${name}` : `Nudge ${name}`, submit: "Send", small: true,
+        body: `${kind === "reply" && waiting ? `<blockquote>${esc(waiting.text)}<small>${ago(waiting.at)}</small></blockquote>` : ""}
+          <div class="field"><label for="quickText">Message</label><textarea id="quickText" rows="4" maxlength="600">${kind === "nudge" ? `Hey ${esc(name)}, checking in. How is this week going? One small thing today still counts.` : ""}</textarea></div>`,
+        onSubmit: () => {
+          const text = $("quickText").value.trim();
+          if (!text) return invalid($("quickText"), "Write a message first.");
+          if (!sendMessage(client, text)) return "Couldn't save. This browser's storage is full or blocked.";
+          render();
+          showUnread();
+          toast(`Message to ${name} sent`);
+        }
+      });
+    };
+    $("main").addEventListener("click", (e) => {
+      const quick = e.target.closest("[data-write]");
+      if (quick) { const client = findClient(quick.dataset.id); return client ? write(client, quick.dataset.write) : render(); }
+      const button = e.target.closest("[data-client]");
+      if (button) findClient(button.dataset.client) ? openClient(button.dataset.client) : render();
+    });
+
     const asked = findClient(new URLSearchParams(location.search).get("client"));
     if (asked) openClient(asked.id);
   }
@@ -689,48 +893,15 @@
     const dayHtml = () => {
       const checks = getChecks(client);
       const all = sections();
-      if (!all.some((s) => s.items.length || s.empty)) return `<p class="hint">Nothing is planned for today. <a href="programs.html?client=${client.id}">Plan it in Programs</a></p>`;
+      if (!all.some((s) => s.items.length || s.empty)) return `<p class="hint">Nothing is planned for today. <a href="client.html?id=${client.id}&amp;tab=program">Plan it</a></p>`;
       return all.map((s) => !s.items.length
         ? `<div class="fold flat"><h3>${s.title}</h3><span>${s.empty || "Nothing planned"}</span></div>`
         : `<details class="fold"><summary>${icon("chevron")}<h3>${s.title}</h3><span><span data-count></span>${s.about ? `, ${esc(s.about)}` : ""}</span></summary>
           ${s.items.map((i) => `<label class="check"><input type="checkbox" value="${esc(i.id)}"${checks.includes(i.id) ? " checked" : ""}><span><b>${esc(i.title)}</b>${i.detail ? `<small>${esc(i.detail)}</small>` : ""}</span></label>`).join("")}</details>`).join("");
     };
 
-    const drawWeight = () => {
-      const box = panel.querySelector(".weight");
-      const values = client.weights;
-      const width = box.clientWidth;
-      const dates = values.map((_, i) => addDays(monday(), (i - values.length + 1) * 7));
-      const low = Math.min(...values);
-      const span = Math.max(...values) - low || 1;
-      const last = values.length - 1;
-      const x = (i) => 7 + (i * (width - 14)) / last;
-      const y = (v) => 66 - ((v - low) / span) * 54;
-      box.innerHTML = `<svg viewBox="0 0 ${width} 100" role="img" aria-label="Weekly weight in pounds: ${values.map((v, i) => `${shortDate(dates[i])} ${v}`).join(", ")}">
-        <line class="base" x1="0" x2="${width}" y1="78" y2="78"/>
-        <line class="cross" y1="4" y2="78" visibility="hidden"/>
-        <path class="line" d="${values.map((v, i) => `${i ? "L" : "M"}${x(i)} ${y(v)}`).join("")}"/>
-        <circle class="dot" cx="${x(last)}" cy="${y(values[last])}" r="5"/>
-        <text x="7" y="95">${shortDate(dates[0])}</text><text x="${width - 7}" y="95" text-anchor="end">This week</text>
-      </svg><div class="tip" hidden></div>`;
-      const svg = box.querySelector("svg");
-      const [cross, dot, tip] = [".cross", ".dot", ".tip"].map((s) => box.querySelector(s));
-      const point = (i, on) => {
-        dot.setAttribute("cx", x(i));
-        dot.setAttribute("cy", y(values[i]));
-        cross.setAttribute("x1", x(i));
-        cross.setAttribute("x2", x(i));
-        cross.setAttribute("visibility", on ? "visible" : "hidden");
-        tip.hidden = !on;
-        tip.textContent = `${shortDate(dates[i])}: ${values[i]} lb`;
-        tip.style.left = `${Math.min(Math.max(x(i), 62), width - 62)}px`;
-      };
-      svg.addEventListener("pointermove", (e) => {
-        const i = Math.round(((e.clientX - svg.getBoundingClientRect().left - 7) / (width - 14)) * last);
-        point(Math.min(Math.max(i, 0), last), true);
-      });
-      svg.addEventListener("pointerleave", () => point(last, false));
-    };
+    const weekly = () => client.weights.map((value, i, all) => ({ date: addDays(today(), (i - all.length + 1) * 7), value }));
+    const drawWeight = () => trend(panel.querySelector(".trend"), weekly(), { name: "Weekly weight", say: pounds });
 
     const render = () => {
       const { status } = summarize(client);
@@ -738,22 +909,18 @@
       const change = Math.round((now - client.weights[0]) * 10) / 10;
       const mood = getMood(client);
       panel.innerHTML = `
-        <header class="panel-head">${avatar(client.name)}<div><h2 id="panelName">${esc(client.name)}</h2><small>${esc(programText(client))}</small></div>
-          <button class="icon-btn" type="button" popovertarget="clientMenu" aria-label="More actions for ${esc(client.name)}">${icon("more")}</button>
-          <div class="menu" id="clientMenu" popover>
-            <button type="button" data-menu="archive">${isArchived(client) ? "Restore client" : "Archive client"}</button>
-            <button class="risk" type="button" data-menu="delete">Delete client</button>
-          </div>
+        <header class="panel-head">${avatar(client)}<div><h2 id="panelName">${esc(client.name)}</h2><small>${esc(programText(client))}</small></div>
+          ${menuHtml(client)}
           <button class="icon-btn" type="button" data-close aria-label="Close">${icon("close")}</button></header>
         <div class="panel-body">
-          <div class="panel-links">${isArchived(client) ? '<span class="status hint">Archived</span>' : statusTag(status)}<a href="programs.html?client=${client.id}">Open program</a></div>
+          <div class="panel-links">${isArchived(client) ? '<span class="status hint">Archived</span>' : statusTag(status)}<a class="outline" href="client.html?id=${client.id}">Open full profile</a></div>
           <div class="day-top">
             <div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle class="ring-fill" cx="100" cy="100" r="86" pathLength="100"/></svg><div class="ring-text" role="status"></div></div>
             <fieldset class="moods"><legend>Mood today</legend><div>${MOODS.map((m) => `<label class="mood"><input type="radio" name="mood" value="${m.id}"${m === mood ? " checked" : ""}>${face(m)}<span>${m.label}</span></label>`).join("")}</div></fieldset>
           </div>
           <div class="folds">${dayHtml()}</div>
-          <section class="block"><div class="block-head"><h3>Weight</h3><p><strong>${now} lb</strong> <span class="hint">${change === 0 ? "no change" : `${change < 0 ? "down" : "up"} ${Math.abs(change)} lb`} since <span class="when">${shortDate(addDays(monday(), -7 * (client.weights.length - 1)))}</span></span></p></div><div class="weight"></div></section>
-          <section class="block"><div class="block-head"><h3>Messages</h3><a href="messages.html?client=${client.id}">Open conversation</a></div><ul class="thread"></ul></section>
+          <section class="block"><div class="block-head"><h3>Weight</h3><p><strong>${now} lb</strong> <span class="hint">${change === 0 ? "no change" : `${change < 0 ? "down" : "up"} ${Math.abs(change)} lb`} since <span class="when">${shortDate(weekly()[0].date)}</span></span></p></div><div class="trend"></div></section>
+          <section class="block"><div class="block-head"><h3>Messages</h3><a href="client.html?id=${client.id}&amp;tab=messages">Open conversation</a></div><ul class="thread"></ul></section>
         </div>
         ${composer(client)}`;
       drawThread();
@@ -783,34 +950,10 @@
       refreshList();
       showUnread();
     };
-    const archive = (target, away) => {
-      if (!setArchived(target, away)) return;
-      leave();
-      toast(`${target.name} ${away ? "archived" : "restored"}`, () => { setArchived(target, !away); refreshList(); showUnread(); });
-    };
-    panel.addEventListener("click", (e) => {
-      const act = e.target.closest("[data-menu]")?.dataset.menu;
-      if (!act) return;
-      $("clientMenu").hidePopover();
-      const target = client;
-      if (act === "archive") return archive(target, !isArchived(target));
-      openSheet({
-        title: `Delete ${target.name}?`, submit: "Delete", small: true, danger: true,
-        body: `<p>This removes ${target.their ?? "their"} program, history and messages. This can't be undone.</p>`,
-        onSubmit: () => {
-          if (!deleteClient(target)) return "Couldn't delete. This browser's storage is full or blocked.";
-          leave();
-          toast(`${target.name} deleted`);
-        }
-      });
+    wireMenu(panel, () => client, {
+      archived: (undone) => (undone ? refreshList() : leave()),
+      deleted: (target) => { leave(); toast(`${target.name} deleted`); }
     });
-    // The menu opens under its button.
-    panel.addEventListener("beforetoggle", (e) => {
-      if (e.target.id !== "clientMenu" || e.newState !== "open") return;
-      const box = panel.querySelector("[popovertarget]").getBoundingClientRect();
-      e.target.style.top = `${box.bottom + 2}px`;
-      e.target.style.right = `${document.documentElement.clientWidth - box.right}px`;
-    }, true);
     // The backdrop counts as the dialog itself; anything inside is a child element.
     panel.addEventListener("click", (e) => { if (e.target === panel || e.target.closest("[data-close]")) panel.close(); });
     panel.addEventListener("close", () => {
@@ -830,6 +973,209 @@
     };
   }
 
+  /* ================= Client profile ================= */
+
+  const resultsHtml = (client, day, date, score) => {
+    const checks = getChecks(client, date, day);
+    const sampled = checks.includes(SAMPLE) || !load(KEYS.log, {})[dayKey(client.id, date)];
+    // Sample clients sometimes go a little lighter than prescribed.
+    const varies = (id, odds) => sampled && rand(`${client.id}|${date}|${id}|actual`) < odds;
+    const line = (id, title, asked, got, missed) => {
+      const done = checks.includes(id);
+      const changed = done && got !== asked;
+      return `<tr class="${done ? (changed ? "changed" : "done") : "missed"}"><td><b>${esc(title)}</b>${asked ? `<small>${esc(asked)}</small>` : ""}</td><td>${done ? `<b>${changed ? "Done, changed" : "Done"}</b>${got ? `<small>${esc(got)}</small>` : ""}` : `<b>${missed}</b>`}</td></tr>`;
+    };
+    const rows = {
+      training: (day.workout?.exercises ?? []).map((x) => line(`x:${x.id}`, x.exercise, exerciseText(x), exerciseText(x.weight > 20 && varies(x.id, 0.3) ? { ...x, weight: x.weight - 5 } : x), "Missed")),
+      nutrition: (day.meals?.items ?? []).map((m) => line(`m:${m.id}`, mealTitle(m), macroText(m), macroText(m.protein > 15 && varies(m.id, 0.25) ? { ...m, protein: m.protein - 8, carbs: m.carbs + 10 } : m), "Not logged")),
+      tasks: (day.tasks?.tasks ?? []).map((t) => line(`t:${t.id}`, t.text, "", "", "Missed"))
+    };
+    return `<div class="editor-cols review">${PILLARS.map((x) => `<section><h4>${pillarBar(x, score[x[0]], true, x[0] === "training" && day.rest ? "Rest" : "None")}</h4>${rows[x[0]].length
+        ? `<table><thead><tr><th scope="col">Prescribed</th><th scope="col">Completed</th></tr></thead><tbody>${rows[x[0]].join("")}</tbody></table>`
+        : `<p class="hint">${x[0] === "training" && day.rest ? "Rest day." : "Nothing prescribed."}</p>`}</section>`).join("")}</div>`;
+  };
+
+  function initClient() {
+    const asked = new URLSearchParams(location.search);
+    const client = findClient(asked.get("id"));
+    if (!client) {
+      $("main").innerHTML = '<h1>Client not found</h1><p class="hint">This client was deleted, or the link is wrong. <a href="clients.html">See all clients</a></p>';
+      return;
+    }
+    document.title = `${client.name} | RIUP Coach`;
+    const TABS = [["overview", "Overview"], ["program", "Program"], ["checkins", "Check-ins"], ["messages", "Messages"]];
+    let tab = null;
+    let range = "program";
+    let shownDays = 28;
+    let openDate = null;    // the check-in that is unfolded
+    let planner = false;    // the calendar is built the first time its tab opens
+
+    const drawHead = () => {
+      const p = getProgram(client);
+      $("profileHead").innerHTML = `${avatar(client)}
+        <div><div class="plan-title"><h1>${esc(client.name)}</h1>${isArchived(client) ? '<span class="info-tag">Archived</span>' : statusTag(summarize(client).status)}</div>
+          <p><strong>${esc(p.name)}</strong> · ${placeOf(p)} · <span class="when">${shortDate(p.start)} to ${shortDate(addDays(p.start, p.weeks * 7 - 1))}</span></p></div>
+        <div class="actions"><button class="btn${tab === "messages" ? " quiet" : ""}" type="button" data-go="messages">Message</button><button class="btn quiet" type="button" data-go="program">Edit program</button>${menuHtml(client)}</div>`;
+      $("tabs").innerHTML = TABS.map(([id, label]) => `<button type="button" role="tab" id="for-${id}" data-go="${id}" aria-controls="tab-${id}" aria-selected="${id === tab}"${id === tab ? "" : ' tabindex="-1"'}>${label}${id === "messages" && isUnread(client) ? '<i class="dot"><span class="visually-hidden"> unread</span></i>' : ""}</button>`).join("");
+    };
+
+    /* ----- Overview ----- */
+
+    const weekBars = (p) => Array.from({ length: p.weeks }, (_, w) => {
+      const avg = averageScores(pastScores(client, p, w * 7, w * 7 + 7));
+      const first = addDays(p.start, w * 7);
+      const running = first <= today() && addDays(first, 6) >= today();
+      const said = `Week ${w + 1}${running ? " so far" : ""}, ${shortDate(first)} to ${shortDate(addDays(first, 6))}: ${avg.overall === null ? (first > today() ? "upcoming" : "no results") : `${avg.overall}%. ${PILLARS.map(([key, label]) => `${label} ${avg[key] === null ? "none" : `${avg[key]}%`}`).join(", ")}`}`;
+      return `<li class="${toneOf(avg.overall)}${running ? " running" : ""}" tabindex="0" role="img" aria-label="${said}"><b>${avg.overall === null ? "" : `${avg.overall}%`}</b><span><i style="height:${avg.overall ?? 0}%"></i></span><small>${w + 1}</small></li>`;
+    }).join("");
+
+    const drawWeight = () => {
+      const box = $("weightChart");
+      const p = getProgram(client);
+      const from = { month: addDays(today(), -27), program: p.start, all: "" }[range];
+      const points = weighIns(client, from);
+      const values = points.map((x) => x.value);
+      const [low, high] = [Math.min(...values), Math.max(...values)];
+      trend(box, points, { name: "Weight", say: pounds, height: 210, ticks: points.length ? (low === high ? [low] : [low, high]).map((v) => [v, pounds(v)]) : [] });
+      const change = points.length ? Math.round((values.at(-1) - values[0]) * 10) / 10 : 0;
+      $("weightNow").innerHTML = points.length ? `<strong>${pounds(values.at(-1))}</strong> <span class="hint">${change === 0 ? "no change" : `${change < 0 ? "down" : "up"} ${Math.abs(change)} lb`} since <span class="when">${shortDate(points[0].date)}</span></span>` : "";
+      $("ranges").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.range === range));
+    };
+    const drawMood = () => {
+      const days = checkIns(client).slice(0, 28).reverse();
+      trend($("moodChart"), days.map((d) => ({ date: d.date, value: MOODS.indexOf(d.mood) })), { name: "Mood", say: (v) => MOODS[v].label, height: 210, dots: true, ticks: MOODS.map((m, i) => [i, m.label]) });
+    };
+
+    const drawOverview = () => {
+      const p = getProgram(client);
+      const avg = averageScores(pastScores(client, p));
+      $("tab-overview").innerHTML = `<div class="overview">
+        <section><h2>Program progress</h2>
+          ${avg.overall === null ? `<p class="hint">${p.start > today() ? `${esc(p.name)} starts <span class="when">${shortDate(p.start)}</span>. ` : ""}Progress shows up after the first full day.</p>`
+            : `<div class="since"><p><strong class="big">${avg.overall}%</strong><span class="hint">average since day 1, <span class="when">${shortDate(p.since > p.start ? p.since : p.start)}</span></span></p><div class="averages">${PILLARS.map((x) => pillarBar(x, avg[x[0]], true)).join("")}</div></div>`}
+        </section>
+        <section><h2>Week by week</h2><div class="week-chart"><ol>${weekBars(p)}</ol><div class="tip" hidden></div></div></section>
+        <section><div class="section-head"><h2>Weight</h2><div class="segments small" id="ranges" role="group" aria-label="Period">${[["month", "4 weeks"], ["program", "Program"], ["all", "All"]].map(([id, label]) => `<button type="button" data-range="${id}">${label}</button>`).join("")}</div></div>
+          <p id="weightNow"></p><div class="trend" id="weightChart"></div></section>
+        <section><div class="section-head"><h2>Mood over time</h2></div><p class="hint">The last 4 weeks of check-ins</p><div class="trend" id="moodChart"></div></section>
+      </div>`;
+      drawWeight();
+      drawMood();
+    };
+    // Week bars share one tooltip.
+    const weekTip = (e) => {
+      const chart = $("tab-overview").querySelector(".week-chart");
+      if (!chart) return;
+      const tip = chart.querySelector(".tip");
+      const bar = ["pointerover", "focusin"].includes(e.type) && e.target.closest(".week-chart li");
+      tip.hidden = !bar;
+      if (!bar) return;
+      tip.textContent = bar.getAttribute("aria-label");
+      const half = tip.offsetWidth / 2;
+      tip.style.left = `${Math.min(Math.max(bar.offsetLeft + bar.offsetWidth / 2, half), Math.max(chart.clientWidth - half, half))}px`;
+    };
+    ["pointerover", "pointerleave", "focusin", "focusout"].forEach((type) => $("tab-overview").addEventListener(type, weekTip));
+    $("tab-overview").addEventListener("click", (e) => {
+      const button = e.target.closest("[data-range]");
+      if (!button) return;
+      range = button.dataset.range;
+      drawWeight();
+    });
+
+    /* ----- Check-ins ----- */
+
+    const drawCheckIns = () => {
+      const days = checkIns(client);
+      const shown = days.slice(0, shownDays);
+      const row = (d) => {
+        const open = d.date === openDate;
+        return `<li class="checkin${open ? " open" : ""}" data-date="${d.date}">
+          <button type="button" aria-expanded="${open}">
+            <span class="ci-day"><b class="when">${dayDate(d.date)}</b><small>${d.date === today() ? "Today, so far" : `${esc(d.program.name)}, week ${d.week}`}</small></span>
+            <strong class="ci-score">${d.score.overall}%</strong>
+            <span class="ci-pillars">${PILLARS.map((x) => pillarBar(x, d.score[x[0]], false, x[0] === "training" && d.day.rest ? "Rest" : "None")).join("")}</span>
+            <span class="mood-cell">${face(d.mood)}${d.mood.label}</span>
+            <span class="ci-weight">${d.weight === null ? '<span class="hint">No weight</span>' : pounds(d.weight)}</span>
+            <span class="ci-note">${d.note ? `"${esc(d.note)}"` : `<span class="hint">${d.date === today() ? "No note yet" : "No note"}</span>`}</span>
+            ${icon("chevron")}
+          </button>${open ? `<div class="ci-results">${resultsHtml(client, d.day, d.date, d.score)}</div>` : ""}</li>`;
+      };
+      $("tab-checkins").innerHTML = days.length ? `<div class="checkin-head" aria-hidden="true"><span>Day</span><span>Score</span><span class="ci-pillars"><span>Training</span><span>Nutrition</span><span>Tasks</span></span><span>Mood</span><span>Weight</span><span>Note</span></div>
+        <ul class="checkins">${shown.map(row).join("")}</ul>
+        ${days.length > shown.length ? `<button class="link" type="button" data-more>Show ${Math.min(28, days.length - shown.length)} older days</button>` : ""}`
+        : '<p class="hint">Check-ins show up here once the program starts.</p>';
+    };
+    $("tab-checkins").addEventListener("click", (e) => {
+      if (e.target.closest("[data-more]")) {
+        const next = shownDays;
+        shownDays += 28;
+        drawCheckIns();
+        return $("tab-checkins").querySelectorAll(".checkin > button")[next].focus({ preventScroll: true });
+      }
+      const date = e.target.closest(".checkin > button")?.parentElement.dataset.date;
+      if (!date) return;
+      openDate = openDate === date ? null : date;
+      drawCheckIns();
+      $("tab-checkins").querySelector(`[data-date="${date}"] > button`).focus({ preventScroll: true });
+    });
+
+    /* ----- Messages ----- */
+
+    const drawThread = () => {
+      const list = $("tab-messages").querySelector(".thread");
+      list.innerHTML = bubbles(client, getMessages(client));
+      list.scrollTop = list.scrollHeight;
+    };
+    const drawMessages = () => {
+      if (!$("messageText")) $("tab-messages").innerHTML = `<div class="chat"><ul class="thread" tabindex="0" aria-label="Messages with ${esc(client.name)}"></ul>${composer(client)}</div>`;
+      saveIn(KEYS.read, client.id, Date.now());
+      showUnread();
+      drawThread();
+    };
+    onSend($("tab-messages"), () => client, () => { drawThread(); drawHead(); });
+
+    /* ----- Tabs ----- */
+
+    const drawProgram = () => {
+      if (!planner) { planner = true; initPrograms({ fixed: client, changed: drawHead }); }
+    };
+    const DRAW = { overview: drawOverview, program: drawProgram, checkins: drawCheckIns, messages: drawMessages };
+    const show = (next) => {
+      tab = next;
+      TABS.forEach(([id]) => { $(`tab-${id}`).hidden = id !== tab; });
+      DRAW[tab](); // before the header, so opening Messages also clears its unread mark
+      drawHead();
+      history.replaceState(null, "", `?id=${client.id}${tab === "overview" ? "" : `&tab=${tab}`}`);
+    };
+    // Unsaved edits in the day editor get their question before the tab changes.
+    const go = (next, then) => (next === tab ? then?.() : leaveGuard(() => { show(next); then?.(); }));
+
+    $("main").addEventListener("click", (e) => {
+      const button = e.target.closest("[data-go]");
+      if (!button) return;
+      const next = button.dataset.go;
+      const fromTabs = button.getAttribute("role") === "tab";
+      go(next, () => (next === "messages" && !fromTabs ? $("messageText") : $(`for-${next}`)).focus({ preventScroll: true }));
+    });
+    $("tabs").addEventListener("keydown", (e) => {
+      const at = TABS.findIndex(([id]) => id === tab);
+      const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      const next = TABS[(to + TABS.length) % TABS.length][0];
+      go(next, () => $(`for-${next}`).focus());
+    });
+    wireMenu($("profileHead"), () => client, { archived: drawHead, deleted: () => { location.href = "clients.html"; } });
+    window.addEventListener("resize", () => { if (tab === "overview") { drawWeight(); drawMood(); } });
+
+    show(TABS.some(([id]) => id === asked.get("tab")) ? asked.get("tab") : "overview");
+    keepFresh(() => {
+      if (!findClient(client.id)) { location.href = "clients.html"; return; } // deleted in another tab
+      if (tab !== "program") DRAW[tab](); // the calendar keeps itself up to date
+      drawHead();
+    });
+  }
+
   /* ================= Messages ================= */
 
   function initMessages() {
@@ -840,7 +1186,7 @@
       const rows = listedClients(client).map((c) => ({ c, last: getMessages(c).at(-1) })).sort((a, b) => b.last.at - a.last.at);
       $("threadList").innerHTML = rows.map(({ c, last }) => {
         const unread = isUnread(c);
-        return `<li><button type="button" data-id="${c.id}"${unread ? ' class="unread"' : ""}${c === client ? ' aria-current="true"' : ""}>${avatar(c.name)}<span class="thread-text"><span><strong>${esc(c.name)}</strong><time>${ago(last.at)}</time></span><small>${last.from === "coach" ? "You: " : ""}${esc(last.text)}</small></span>${unread ? '<i class="dot"><span class="visually-hidden">Unread</span></i>' : ""}</button></li>`;
+        return `<li><button type="button" data-id="${c.id}"${unread ? ' class="unread"' : ""}${c === client ? ' aria-current="true"' : ""}>${avatar(c)}<span class="thread-text"><span><strong>${esc(c.name)}</strong><time>${ago(last.at)}</time></span><small>${last.from === "coach" ? "You: " : ""}${esc(last.text)}</small></span>${unread ? '<i class="dot"><span class="visually-hidden">Unread</span></i>' : ""}</button></li>`;
       }).join("") || '<li class="none-row">No conversations.</li>';
       return rows[0]?.c ?? null;
     };
@@ -852,7 +1198,7 @@
     const renderChat = () => {
       $("inbox").classList.toggle("reading", !!client);
       if (!client) { $("chat").innerHTML = `<p class="hint">${activeClients().length ? "Pick a conversation." : "Messages with your clients show up here."}</p>`; return; }
-      $("chat").innerHTML = `<header class="chat-head"><button class="icon-btn" type="button" data-back aria-label="All conversations">${icon("back")}</button>${avatar(client.name)}<div><h2>${esc(client.name)}</h2><small>${esc(programText(client))}${isArchived(client) ? ", archived" : ""}</small></div><a href="index.html?client=${client.id}">View client</a></header><ul class="thread" tabindex="0" aria-label="Messages with ${esc(client.name)}"></ul>${composer(client)}`;
+      $("chat").innerHTML = `<header class="chat-head"><button class="icon-btn" type="button" data-back aria-label="All conversations">${icon("back")}</button>${avatar(client)}<div><h2>${esc(client.name)}</h2><small>${esc(programText(client))}${isArchived(client) ? ", archived" : ""}</small></div><a href="client.html?id=${client.id}">View client</a></header><ul class="thread" tabindex="0" aria-label="Messages with ${esc(client.name)}"></ul>${composer(client)}`;
       drawThread();
     };
     const open = (next) => {
@@ -1143,14 +1489,62 @@
 
   /* ================= Programs ================= */
 
-  function initPrograms() {
+  const plannerHtml = (fixed) => `<div class="plan-main">
+          <div class="page-head">
+${fixed ? '<h2 class="visually-hidden">Program</h2>' : `<div class="title-row">
+              <h1>Programs</h1>
+              <div class="segments small" id="planMode" role="group" aria-label="What to plan">
+                <button type="button" data-mode="clients" aria-pressed="true">Client programs</button>
+                <button type="button" data-mode="templates" aria-pressed="false">Templates</button>
+              </div>
+            </div>`}
+            <div class="actions">
+              <button class="btn quiet phone-only" id="drawerToggle" type="button" aria-expanded="false" aria-controls="drawer">Library</button>
+              <button class="btn quiet" id="undo" type="button" disabled>Undo</button>
+              <button class="btn quiet" id="saveTemplate" type="button">Save as template</button>
+              <button class="btn" id="newProgram" type="button">New program</button>
+              <button class="btn" id="assign" type="button" hidden>Assign to client</button>
+            </div>
+          </div>
+          <section class="plan-card" id="planCard" aria-labelledby="planTitle">
+            <div class="plan-who">
+              <span id="planPhoto" hidden></span>
+              <div>
+                <div class="plan-title"><h2 id="planTitle"></h2><span class="info-tag" id="planTag"></span></div>
+                <div id="planAbout"></div>
+                <div class="plan-acts">
+                  <label class="outline switch" id="planSwitchBox"><span aria-hidden="true">Switch</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><select id="planSwitch" aria-label="Switch client or template"></select></label>
+                  <button class="outline" id="editDetails" type="button">Edit details</button>
+                  <button class="link" id="deleteTemplate" type="button" hidden>Delete template</button>
+                </div>
+              </div>
+            </div>
+            <div class="plan-numbers" id="planNumbers">
+              <p id="summary"></p>
+              <div class="averages" id="averages" role="group" aria-label="Program averages so far"></div>
+            </div>
+          </section>
+          <div class="weeks" id="weeks"></div>
+        </div>
+        <aside class="drawer" id="drawer" aria-labelledby="drawerTitle">
+          <div class="drawer-head"><h2 id="drawerTitle">Library</h2><button class="icon-btn phone-only" id="drawerClose" type="button" aria-label="Close library"></button></div>
+          <div class="segments small" id="sideTabs" role="group" aria-label="Template type"></div>
+          <p class="hint">Drag onto a day, or select one and then pick days.</p>
+          <button class="btn quiet" id="newTemplate" type="button"></button>
+          <div class="tpl-list" id="sideList"></div>
+        </aside>
+        <div class="brush" id="brush" role="status" hidden></div>`;
+
+  // fixed: the one client whose calendar this is, on their profile. changed: runs after every redraw there.
+  function initPrograms({ fixed = null, changed } = {}) {
+    $("planner").innerHTML = plannerHtml(!!fixed);
     // The calendar shows either a client's program or a template, which has no client and no dates.
     const asked = new URLSearchParams(location.search);
     const last = load(KEYS.planning, "");
     const lastTemplate = last.startsWith("template:") ? last.slice(9) : null;
-    let client = findClient(asked.get("client")) ?? find(activeClients(), last);
+    let client = fixed ?? findClient(asked.get("client")) ?? find(activeClients(), last);
     let templateId = asked.get("template") ?? lastTemplate;
-    let mode = asked.has("template") || (lastTemplate && !asked.has("client")) ? "templates" : "clients";
+    let mode = fixed || asked.has("client") ? "clients" : "templates"; // Programs opens on templates
     let tab = "workouts";
     let brush = null;      // what the next clicked days receive: { kind, id, name } or { kind: "copy", day, name }
     let clipboard = null;  // last copied day, kept after the brush is put away
@@ -1180,12 +1574,13 @@
     // Falls back to the first client or template when the one on screen has been removed.
     const settle = () => {
       const was = mode === "templates" ? templateId : client?.id;
-      client = (client && findClient(client.id)) ?? activeClients()[0] ?? null;
+      client = (client && findClient(client.id)) ?? (fixed ? null : activeClients()[0]) ?? null;
       const templates = getStarters();
       if (!find(templates, templateId)) templateId = templates[0]?.id ?? null;
       if (was !== (mode === "templates" ? templateId : client?.id)) { dirty = false; resetView(); }
     };
     const remember = () => {
+      if (fixed) return;
       if (mode === "templates") save(KEYS.planning, `template:${templateId}`);
       else if (client) save(KEYS.planning, client.id);
       history.replaceState(null, "", mode === "templates" ? `?template=${templateId}` : client ? `?client=${client.id}` : location.pathname);
@@ -1223,6 +1618,7 @@
       const moved = step.mode !== mode || (mode === "templates" ? step.templateId !== templateId : step.client !== client) || step.program.start !== program()?.start;
       ({ mode, client, templateId } = step);
       saveCurrent(step.program);
+      if (step.kept) dropKept(client);
       if (moved) { remember(); resetView(); }
       render();
     });
@@ -1301,18 +1697,18 @@
     };
 
     const isCurrent = (p, w) => !!p.start && !isPast(p, w * 7 + 6) && dateIn(p, w * 7) <= today();
-    const weekScores = (p, w) => Array.from({ length: 7 }, (_, d) => w * 7 + d).filter((i) => isPast(p, i)).map((i) => scoreDay(client, addDays(p.start, i), p));
 
     const weekHead = (p, w) => {
       const open = !closed.has(w);
       const done = isPast(p, w * 7 + 6);
-      const avg = done ? averageScores(weekScores(p, w)) : null;
+      const avg = done ? averageScores(pastScores(client, p, w * 7, w * 7 + 7)) : null;
       const current = isCurrent(p, w);
       return `<div class="week-head">
         <h2><button class="week-toggle" type="button" aria-expanded="${open}">${icon("chevron")}Week ${w + 1}</button></h2>
         ${current ? '<span class="now-tag">This week</span>' : ""}
         <span class="week-dates">${p.start ? `${shortDate(dateIn(p, w * 7))} to ${shortDate(dateIn(p, w * 7 + 6))}` : ""}</span>
         ${done ? `<span class="week-results">${avg.overall === null ? '<span class="hint">No results</span>' : `<strong>${avg.overall}%</strong><span class="dots">${PILLARS.map((x) => pillarDot(x, avg[x[0]])).join(" ")}</span>`}</span>` : ""}
+        ${open || !p.start || done ? "" : current ? '<span class="progress-tag">In progress</span>' : '<span class="upcoming">Upcoming</span>'}
         ${open && w < p.weeks - 1 ? `<button class="outline" type="button" data-dup aria-label="Duplicate week ${w + 1} to week ${w + 2}">Duplicate to week ${w + 2}</button>` : ""}
       </div>`;
     };
@@ -1320,17 +1716,15 @@
     // The card at the top: who or what is on screen, where it is in its run, and its numbers.
     const renderCard = (p) => {
       const isTemplate = mode === "templates";
-      $("planAvatar").hidden = isTemplate;
-      $("planAvatar").textContent = isTemplate ? "" : initials(client.name);
-      $("planTitle").textContent = isTemplate ? p.name : client.name;
-      $("planTag").hidden = !isTemplate && !isArchived(client);
+      $("planPhoto").innerHTML = isTemplate || fixed ? "" : avatar(client);
+      $("planPhoto").hidden = !$("planPhoto").innerHTML;
+      $("planTitle").textContent = isTemplate || fixed ? p.name : client.name;
+      $("planTag").hidden = !isTemplate && (fixed || !isArchived(client));
       $("planTag").textContent = isTemplate ? "Template" : "Archived";
       if (isTemplate) $("planAbout").innerHTML = `<p>${p.weeks} weeks</p>`;
       else {
         const end = addDays(p.start, p.weeks * 7 - 1);
-        const i = daysBetween(p.start, today());
-        const place = i < 0 ? "Not started yet" : i >= p.weeks * 7 ? "Finished" : `Week ${Math.floor(i / 7) + 1} of ${p.weeks}`;
-        $("planAbout").innerHTML = `<p class="plan-program">${esc(p.name)}</p><p>${place} · <span class="when">${shortDate(p.start)} to ${shortDate(end)}</span></p>`;
+        $("planAbout").innerHTML = `${fixed ? "" : `<p class="plan-program">${esc(p.name)}</p>`}<p>${placeOf(p)} · <span class="when">${shortDate(p.start)} to ${shortDate(end)}</span></p>`;
       }
       const counts = Array.from({ length: p.weeks }, (_, w) => p.days.slice(w * 7, w * 7 + 7).filter((d) => d?.workout).length);
       const [low, high] = [Math.min(...counts), Math.max(...counts)];
@@ -1342,7 +1736,7 @@
         unplanned && `${plural(unplanned, "day")} not planned`
       ].filter(Boolean).map((part) => `<span>${part}</span>`).join(" · ");
       if (!p.start) { $("averages").innerHTML = ""; return; }
-      const avg = averageScores(p.days.flatMap((_, i) => (isPast(p, i) ? [scoreDay(client, addDays(p.start, i), p)] : [])));
+      const avg = averageScores(pastScores(client, p));
       $("averages").innerHTML = avg.overall === null ? '<span class="hint">Averages show up after the first day.</span>'
         : `<span class="averages-label">Average so far</span>${PILLARS.map((x) => pillarBar(x, avg[x[0]], true)).join("")}`;
     };
@@ -1421,6 +1815,10 @@
     };
 
     function render() {
+      draw();
+      changed?.();
+    }
+    function draw() {
       settle();
       const p = program();
       const isTemplate = mode === "templates";
@@ -1428,20 +1826,20 @@
       const editing = dirty ? $("dayEditor") : null; // unsaved edits stay on screen, exactly as typed
       if (openDay !== null && openDay >= (p?.days.length ?? 0)) openDay = null;
 
-      $("planMode").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+      $("planMode")?.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
       const group = (label, options) => (options ? `<optgroup label="${label}">${options}</optgroup>` : "");
       const choices = group("Clients", listedClients(client).map((c) => `<option value="clients:${c.id}">${esc(c.name)}${isArchived(c) ? " (archived)" : ""}</option>`).join(""))
         + group("Templates", getStarters().map((t) => `<option value="templates:${t.id}">${esc(t.name)}</option>`).join(""));
       setOptions($("planSwitch"), choices, p ? onScreen() : null);
-      $("planSwitchBox").hidden = !choices;
+      $("planSwitchBox").hidden = !choices || !!fixed;
       $("editDetails").hidden = $("planNumbers").hidden = !p;
       $("saveTemplate").hidden = isTemplate || !p;
       $("assign").hidden = $("deleteTemplate").hidden = !isTemplate || !p;
-      $("newProgram").classList.toggle("quiet", isTemplate && !!p); // one main action per screen
+      $("newProgram").classList.toggle("quiet", !!fixed || (isTemplate && !!p)); // one main action per screen
       $("undo").disabled = !undoStack.length;
       if (!p) {
         dirty = false;
-        $("planAvatar").hidden = $("planTag").hidden = true;
+        $("planPhoto").hidden = $("planTag").hidden = true;
         $("planTitle").textContent = isTemplate ? "No templates" : "No active clients";
         $("planAbout").textContent = "";
         weeksBox.innerHTML = `<p class="hint">${isTemplate ? "No templates yet. Use New program to start one." : "No active clients. Invite someone, restore an archived client, or work on a template."}</p>`;
@@ -1462,13 +1860,15 @@
         baseline = fingerprint();
       }
     }
-    // Finished weeks start folded; this week and everything after it start open.
+    // Only the current week starts open. A template, or a program that hasn't started, opens on week 1.
     const resetView = () => {
       const p = program();
       openDay = null;
       editPast = false;
       showEarlier = false;
-      closed = new Set(Array.from({ length: p?.weeks ?? 0 }, (_, w) => w).filter((w) => isPast(p, w * 7 + 6)));
+      const weeks = Array.from({ length: p?.weeks ?? 0 }, (_, w) => w);
+      const start = weeks.find((w) => isCurrent(p, w)) ?? (p && (!p.start || p.start > today()) ? 0 : null);
+      closed = new Set(weeks.filter((w) => w !== start));
     };
 
     /* ----- Day editor ----- */
@@ -1486,7 +1886,7 @@
             ${day?.rest ? button("unrest", "Remove rest day") : button("rest", "Mark as rest day")}${day ? button("clear", "Clear day") : ""}
             <button class="icon-btn" type="button" data-do="close" aria-label="Close day editor">${icon("close")}</button>
           </div></header>
-        ${review ? reviewHtml(day, date) : `${formHtml(day)}
+        ${review ? reviewHtml(p, day, date) : `${formHtml(day)}
           <footer class="editor-foot"><span class="draft-state" role="status"></span><button class="btn quiet" type="button" data-do="cancel">Cancel</button><button class="btn" type="button" data-do="save" disabled>Save changes</button></footer>`}
       </section>`;
     };
@@ -1499,31 +1899,13 @@
         <section><h4>${icon("tasks")}Tasks</h4>${rowList("tasks", day?.tasks?.tasks ?? [])}</section>
       </div><p class="error" role="alert"></p>`.replace("data-macros></span>", `data-macros>${day?.meals ? macroText(mealTotals(day.meals.items)) : ""}</span>`);
 
-    const reviewHtml = (day, date) => {
-      const score = scoreDay(client, date);
+    const reviewHtml = (p, day, date) => {
+      const score = scoreDay(client, date, p);
       if (!score) return '<p class="hint">No results for this day. It was planned after the date had passed.</p>';
-      const checks = getChecks(client, date);
-      const sampled = checks.includes(SAMPLE) || !load(KEYS.log, {})[dayKey(client.id, date)];
-      // Sample clients sometimes go a little lighter than prescribed.
-      const varies = (id, odds) => sampled && rand(`${client.id}|${date}|${id}|actual`) < odds;
-      const line = (id, title, asked, got, missed) => {
-        const done = checks.includes(id);
-        const changed = done && got !== asked;
-        return `<tr class="${done ? (changed ? "changed" : "done") : "missed"}"><td><b>${esc(title)}</b>${asked ? `<small>${esc(asked)}</small>` : ""}</td><td>${done ? `<b>${changed ? "Done, changed" : "Done"}</b>${got ? `<small>${esc(got)}</small>` : ""}` : `<b>${missed}</b>`}</td></tr>`;
-      };
-      const rows = {
-        training: (day.workout?.exercises ?? []).map((x) => line(`x:${x.id}`, x.exercise, exerciseText(x), exerciseText(x.weight > 20 && varies(x.id, 0.3) ? { ...x, weight: x.weight - 5 } : x), "Missed")),
-        nutrition: (day.meals?.items ?? []).map((m) => line(`m:${m.id}`, mealTitle(m), macroText(m), macroText(m.protein > 15 && varies(m.id, 0.25) ? { ...m, protein: m.protein - 8, carbs: m.carbs + 10 } : m), "Not logged")),
-        tasks: (day.tasks?.tasks ?? []).map((t) => line(`t:${t.id}`, t.text, "", "", "Missed"))
-      };
-      const mood = find(MOODS, load(KEYS.moods, {})[dayKey(client.id, date)])
-        ?? find(MOODS, score.overall >= 90 ? "fired-up" : score.overall >= 75 ? "good" : score.overall >= 55 ? "okay" : score.overall >= 35 ? "low" : "rough");
-      const notes = NOTES.find(([least]) => score.overall >= least)[1];
-      const note = notes[Math.floor(rand(`${client.id}|${date}|note`) * notes.length)];
+      const mood = moodOn(client, date, score);
+      const note = noteOn(client, date, score);
       return `<div class="feedback"><strong class="overall">${score.overall ?? 0}%</strong><span class="mood-cell">${face(mood)}${mood.label}</span><p>${note ? `"${esc(note)}"` : '<span class="hint">No note from the client.</span>'}</p></div>
-        <div class="editor-cols review">${PILLARS.map((x) => `<section><h4>${pillarBar(x, score[x[0]], true, x[0] === "training" && day.rest ? "Rest" : "None")}</h4>${rows[x[0]].length
-          ? `<table><thead><tr><th scope="col">Prescribed</th><th scope="col">Completed</th></tr></thead><tbody>${rows[x[0]].join("")}</tbody></table>`
-          : `<p class="hint">${x[0] === "training" && day.rest ? "Rest day." : "Nothing prescribed."}</p>`}</section>`).join("")}</div>`;
+        ${resultsHtml(client, day, date, score)}`;
     };
 
     /* The form is the draft. Nothing reaches the program until Save. */
@@ -1664,7 +2046,7 @@
       e.target.value = onScreen();
       guard(() => showProgram(kind, kind === "clients" ? findClient(id) : id));
     });
-    $("planMode").addEventListener("click", (e) => {
+    $("planMode")?.addEventListener("click", (e) => {
       const next = e.target.closest("button")?.dataset.mode;
       if (next && next !== mode) guard(() => showProgram(next));
     });
@@ -1680,7 +2062,14 @@
     const giveTo = (target, { name, weeks, days, start }, message) => {
       showProgram("clients", target);
       freezeWeek(target);
-      commit((p) => Object.assign(p, { name, weeks, start, days: clone(days), since: today() }), message);
+      const old = getProgram(target);
+      const steps = undoStack.length;
+      const saved = commit((p) => Object.assign(p, { name, weeks, start, days: clone(days), since: today() }), message);
+      // The replaced program stays in the client's check-in history, up to the day the new one takes over.
+      if (saved && undoStack.length > steps && (old.since ?? old.start) < today() && old.start < today()) {
+        const until = [start > today() ? addDays(today(), 1) : today(), addDays(old.start, old.days.length)].sort()[0];
+        undoStack.at(-1).kept = keepProgram(target, old, until);
+      }
       resetView();
       render();
     };
@@ -1704,6 +2093,7 @@
           const moved = start !== oldStart;
           const lost = days.slice(weeks * 7).filter(Boolean).length;
           if (!isTemplate && (moved || lost)) freezeWeek(client);
+          for (let w = oldWeeks; w < weeks; w++) closed.add(w); // added weeks start folded
           const saved = commit((p) => {
             p.name = name;
             if (moved) p.start = start;
@@ -1722,8 +2112,8 @@
     $("newProgram").addEventListener("click", () => guard(() => {
       const starters = getStarters();
       openSheet({
-        title: "New program", submit: "Create template",
-        body: `<div class="field"><label for="npClient">Client</label><select id="npClient"><option value="">No client (template)</option>${clientOptions()}</select></div>
+        title: fixed ? `New program for ${firstName(fixed)}` : "New program", submit: "Create template",
+        body: `<div class="field"><label for="npClient">Client</label><select id="npClient"><option value="">No client (template)</option>${fixed ? `<option value="${fixed.id}">${esc(fixed.name)}</option>` : clientOptions()}</select></div>
           <p class="hint" id="npReplaces" hidden></p>
           <div class="field" data-for-client hidden><label for="npFrom">Start from</label><select id="npFrom"><option value="">Blank program</option>${starters.map((s) => `<option value="${s.id}">${esc(s.name)} (${s.weeks} weeks)</option>`).join("")}</select></div>
           ${nameField("npName")}
@@ -1737,6 +2127,11 @@
             $("npReplaces").textContent = replaces(id);
             form.querySelector('[type="submit"]').textContent = id ? "Create program" : "Create template";
           });
+          if (fixed) {
+            $("npClient").value = fixed.id;
+            $("npClient").dispatchEvent(new Event("change"));
+            $("npClient").parentElement.hidden = true;
+          }
           $("npFrom").addEventListener("change", (e) => {
             const chosen = find(starters, e.target.value);
             if (chosen) { $("npName").value = chosen.name; $("npWeeks").value = chosen.weeks; }
@@ -1797,7 +2192,7 @@
         if (templateNameTaken(name)) return invalid($("stName"), "Another template already has that name.");
         const { weeks, days } = program();
         if (!putTemplate({ id: newId(), name, weeks, days })) return "Couldn't save. This browser's storage is full or blocked.";
-        toast(`${name} saved. Find it under Templates.`);
+        toast(`${name} saved. Find it under Programs.`);
       }
     })));
 
@@ -1941,7 +2336,7 @@
 
     $("brush").addEventListener("click", (e) => { if (e.target.closest("button")) setBrush(null); });
     document.addEventListener("keydown", (e) => {
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog[open]") || !weeksBox.getClientRects().length) return; // another tab of the profile is showing
       if (e.key === "Escape" && !e.target.closest(".search")) {
         if (brush) return setBrush(null);
         if (openDay !== null) {
@@ -2031,7 +2426,7 @@
       const invites = getInvites();
       $("inviteCount").textContent = invites.length || "";
       $("inviteList").innerHTML = invites.map((i) => `<li class="invite-card" data-email="${esc(i.email)}">
-        <div class="who">${avatar(i.name)}<div><strong>${esc(i.name)}</strong><small>${esc(i.email)}</small></div></div>
+        <div class="who"><div><strong>${esc(i.name)}</strong><small>${esc(i.email)}</small></div></div>
         <p>${i.program ? `Starts on ${esc(i.program)}` : "Program not picked yet"}<span>${i.sentAt ? `${i.resent ? "Resent" : "Invited"} ${ago(i.sentAt).toLowerCase()}` : "Invited earlier"}</span></p>
         <div class="actions"><button class="btn quiet" type="button" data-act="resend" aria-label="Resend invite to ${esc(i.name)}">Resend</button><button class="btn quiet" type="button" data-act="cancel" aria-label="Cancel invite for ${esc(i.name)}">Cancel</button></div>
       </li>`).join("") || '<li class="empty">No pending invites. Add someone and they show up here.</li>';
@@ -2090,5 +2485,5 @@
   /* ================= Start ================= */
 
   initShell();
-  ({ clients: initClients, programs: initPrograms, messages: initMessages, invite: initInvite })[document.body.dataset.page]();
+  ({ dashboard: initDashboard, clients: initClients, client: initClient, programs: initPrograms, messages: initMessages, invite: initInvite })[document.body.dataset.page]();
 })();
