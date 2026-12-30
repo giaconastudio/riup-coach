@@ -69,8 +69,86 @@
   const SLOTS = [["breakfast", "Breakfast"], ["lunch", "Lunch"], ["snack", "Snack"], ["dinner", "Dinner"]];
   const MACROS = [["protein", "Protein"], ["carbs", "Carbs"], ["fat", "Fat"]];
 
+  // A session, like a library workout, is { id, name, exercises, groups }. exercises is one list in order. Each one
+  // knows its block and, inside a superset or circuit, its group. A day can hold several sessions.
+  const BLOCKS = [["warmup", "Warm-up"], ["main", "Main"], ["cooldown", "Cool-down"]];
+  // What the number of reps means: [id, name in the menu, example]
+  const REP_UNITS = [["reps", "Reps", "10"], ["range", "Range", "8-10"], ["sec", "sec", "45"], ["min", "min", "5"], ["m", "m", "400"], ["mi", "mi", "1"]];
+  // How hard: [id, name in the menu, example, least, most, whole numbers only, what to say when it's wrong]
+  const LOAD_UNITS = [
+    ["lb", "lb", "lb", 0, 2000, false, "Weight must be from 0 to 2,000 lb, or blank."],
+    ["kg", "kg", "kg", 0, 1000, false, "Weight must be from 0 to 1,000 kg, or blank."],
+    ["rpe", "RPE", "1-10", 1, 10, false, "RPE must be from 1 to 10, or blank."],
+    ["rir", "RIR", "0-5", 0, 5, true, "RIR must be a whole number from 0 to 5, or blank."],
+    ["pct", "%1RM", "75", 1, 100, false, "%1RM must be from 1 to 100, or blank."],
+    ["body", "Bodyweight", "", 0, 0, false, ""]
+  ];
+  const isMeasured = (unit) => !["reps", "range"].includes(unit); // time or distance
+  // "8-10", "45 sec" and "400 m" typed as plain reps are understood as what they are.
+  const readReps = (value) => {
+    const said = String(value).trim();
+    const range = said.match(/^(\d+)\s*(?:-|\u2013|to)\s*(\d+)$/i);
+    if (range) return { reps: `${range[1]}-${range[2]}`, unit: "range" };
+    const measured = said.match(/^(\d+(?:\.\d+)?)\s*(s|secs?|seconds?|mins?|minutes?|mi|miles?|m|meters?)$/i);
+    if (!measured) return { reps: said, unit: "reps" };
+    const word = measured[2].toLowerCase();
+    return { reps: measured[1], unit: word[0] === "s" ? "sec" : word.startsWith("min") ? "min" : word.startsWith("mi") ? "mi" : "m" };
+  };
+  // Rest is kept in seconds. "90", "90 sec", "2 min" and "1:30" all work. Blank is null, a mistake is NaN.
+  const readRest = (value) => {
+    const said = value.trim().toLowerCase();
+    if (!said) return null;
+    const clock = said.match(/^(\d+):([0-5]\d)$/);
+    const plain = said.match(/^(\d+(?:\.\d+)?)\s*(s|secs?|seconds?|m|mins?|minutes?)?$/);
+    const seconds = clock ? clock[1] * 60 + Number(clock[2]) : plain ? Math.round(plain[1] * (plain[2]?.[0] === "m" ? 60 : 1)) : NaN;
+    return seconds > 3600 ? NaN : seconds === 0 ? null : seconds;
+  };
+  const restText = (seconds) => (seconds >= 120 && seconds % 30 === 0 ? `${seconds / 60} min` : `${seconds} sec`);
+
+  // Workouts saved before blocks, groups and units existed are read as one main block, with weights in lb.
+  const asExercise = (x) => (x.unit ? x : { id: x.id, exercise: x.exercise, sets: x.sets, ...readReps(x.reps), load: x.weight ?? null, loadUnit: "lb", rest: null, note: "", block: "main", group: null });
+  const asWorkout = (w) => ({ ...w, exercises: w.exercises.map(asExercise), groups: w.groups ?? [] });
+
+  // Samples that show off supersets, circuits, RPE, warm-ups and cool-downs. x: the exercises, to change in place.
+  const DRESS = {
+    "w-upper-push": (w, x) => {
+      Object.assign(x[0], { load: 8, loadUnit: "rpe", rest: 120, note: "3 sec lowering, pause at bottom" });
+      Object.assign(x[1], { load: 7, loadUnit: "rpe", rest: 90 });
+      Object.assign(x[2], { loadUnit: "body" });
+      Object.assign(x[3], { reps: "12-15", unit: "range", load: 9, loadUnit: "rpe" });
+    },
+    "w-upper-pull": (w, x) => {
+      x[0].rest = 90;
+      w.groups = [{ id: "g1", type: "superset", rounds: null, rest: 60 }];
+      x[2].group = x[3].group = "g1";
+    },
+    "w-intervals": (w, x) => {
+      x[0].block = "warmup";
+      x[1].rest = 90;
+      x[2].block = "cooldown";
+    },
+    "w-kettlebell": (w, x) => {
+      w.groups = [{ id: "g1", type: "circuit", rounds: 5, rest: 60 }];
+      x.forEach((e) => { e.group = "g1"; });
+    },
+    "w-heavy-lower": (w, x) => {
+      const extra = (id, exercise, sets, reps, block, note = "") => ({ ...asExercise({ id: `${w.id}-${id}`, exercise, sets, reps }), block, note });
+      Object.assign(x[0], { load: 85, loadUnit: "pct", rest: 180, note: "Brace before every rep" });
+      Object.assign(x[1], { load: 2, loadUnit: "rir", rest: 120 });
+      w.exercises = [extra("w1", "Easy bike", 1, "5 min", "warmup"), extra("w2", "Hip opener", 2, 8, "warmup", "Slow, each side"), ...x, extra("c1", "Couch stretch", 2, "60 sec", "cooldown")];
+    }
+  };
+  const PLAIN = {}; // the same samples as they first shipped, to recognize ones a coach never edited
+
   // [exercise, sets, reps, weight in lb or null]
-  const workout = (id, name, tags, rows) => ({ id, name, tags, exercises: rows.map(([exercise, sets, reps, weight], i) => ({ id: `${id}-${i}`, exercise, sets, reps: String(reps), weight })) });
+  const workout = (id, name, tags, rows) => {
+    const made = asWorkout({ id, name, tags, exercises: rows.map(([exercise, sets, reps, weight], i) => ({ id: `${id}-${i}`, exercise, sets, reps, weight })) });
+    if (DRESS[id]) {
+      PLAIN[id] = JSON.stringify(made.exercises);
+      DRESS[id](made, made.exercises);
+    }
+    return made;
+  };
   // One [food, protein, carbs, fat] row each for breakfast, lunch, snack and dinner
   const DAY_TAGS = SLOTS.map(([, label]) => label);
   const mealPlan = (id, name, tags, rows) => ({ id, name, tags: [...DAY_TAGS, ...tags], items: rows.map(([food, protein, carbs, fat], i) => ({ id: `${id}:${SLOTS[i][0]}`, label: SLOTS[i][1], food, protein, carbs, fat })) });
@@ -155,7 +233,7 @@
   // A day on a program holds copies of its templates, so later library edits never rewrite a client's plan.
   const buildDay = (library, day) => ({
     rest: day.workout === "rest",
-    workout: clone(find(library.workouts, day.workout)),
+    sessions: day.workout === "rest" ? [] : [clone(find(library.workouts, day.workout))],
     meals: clone(find(library.meals, day.meals)),
     tasks: clone(find(library.tasks, day.tasks))
   });
@@ -264,7 +342,9 @@
     items: SLOTS.filter(([slot]) => plan[slot]?.food || plan[slot]?.protein || plan[slot]?.carbs || plan[slot]?.fat)
       .map(([slot, label]) => ({ id: `${plan.id}:${slot}`, label, ...plan[slot] }))
   });
-  const updateDays = (program) => ({ ...program, days: program.days.map((d) => d && { ...d, meals: asMealList(d.meals) }) });
+  // Days used to hold a single workout.
+  const asDay = (d) => d && { rest: !!d.rest, sessions: d.sessions ?? (d.workout ? [asWorkout(d.workout)] : []), meals: asMealList(d.meals) ?? null, tasks: d.tasks ?? null };
+  const updateDays = (program) => ({ ...program, days: program.days.map(asDay) });
 
   const ALL_SAMPLES = Object.fromEntries(Object.keys(SEED_LIBRARY).map((kind) => [kind, [...SEED_LIBRARY[kind], ...MORE_LIBRARY[kind]]]));
   // Items saved before tags existed get them from their sample or, for meals, from what they contain.
@@ -276,14 +356,16 @@
   const cleanTag = (text) => text.trim().replace(/\s+/g, " ");
   const getLibrary = () => {
     const saved = load(KEYS.library, null);
-    if (!saved) return { version: 2, ...clone(ALL_SAMPLES) };
+    if (!saved) return { version: 3, ...clone(ALL_SAMPLES) };
     // A library saved before the extra samples were added gets them once; after that, deleted ones stay deleted.
     const items = (kind) => [...saved[kind], ...(saved.version ? [] : clone(MORE_LIBRARY[kind]))];
     const tagged = (kind, list) => {
       const known = tagsOf(kind);
       return list.map((t) => withTags(kind, t)).map((t) => ({ ...t, tags: t.tags.filter((tag) => known.includes(tag)) }));
     };
-    return { version: 2, workouts: tagged("workouts", items("workouts")), meals: tagged("meals", items("meals").map(asMealList)), tasks: tagged("tasks", items("tasks")) };
+    // Samples that gained supersets, circuits and the rest are swapped in once, unless the coach had edited them.
+    const dressed = (t) => (!(saved.version >= 3) && PLAIN[t.id] === JSON.stringify(t.exercises) ? { ...clone(find(ALL_SAMPLES.workouts, t.id)), name: t.name, tags: t.tags } : t);
+    return { version: 3, workouts: tagged("workouts", items("workouts").map(asWorkout).map(dressed)), meals: tagged("meals", items("meals").map(asMealList)), tasks: tagged("tasks", items("tasks")) };
   };
   const getFavorites = () => load(KEYS.favorites, []);
   // [times used, when it was last used]
@@ -359,12 +441,44 @@
   const macroText = (m) => `${m.protein} g protein, ${m.carbs} g carbs, ${m.fat} g fat`;
   const mealTitle = (m) => [m.label, m.food].filter(Boolean).join(": ");
   const mealsLine = (items) => `${plural(items.length, "meal")}, ${mealTotals(items).protein} g protein`;
-  const exerciseText = (x) => {
-    const work = x.sets === 1 && /\D/.test(x.reps) ? x.reps : `${x.sets} × ${x.reps}`;
-    return x.weight ? `${work}, ${x.weight} lb` : work;
+  const repsText = (x) => (isMeasured(x.unit) ? `${x.reps} ${x.unit}` : x.reps);
+  const loadText = (x) => {
+    if (x.loadUnit === "body") return "bodyweight";
+    if (x.load === null) return "";
+    return { rpe: `RPE ${x.load}`, rir: `${x.load} RIR`, pct: `${x.load}% 1RM` }[x.loadUnit] ?? `${x.load} ${x.loadUnit}`;
   };
+  // For example "4 × 8 @ RPE 8, rest 2 min". A circuit counts rounds, so its exercises leave out the sets.
+  const exerciseText = (x, group) => {
+    const work = group?.type === "circuit" ? `${repsText(x)}${!isMeasured(x.unit) && /\d$/.test(x.reps) ? " reps" : ""}` : x.sets === 1 && isMeasured(x.unit) ? repsText(x) : `${x.sets} × ${repsText(x)}`;
+    return `${work}${loadText(x) && ` @ ${loadText(x)}`}${x.rest && !group ? `, rest ${restText(x.rest)}` : ""}`;
+  };
+  const groupText = (g) => [g.type === "circuit" ? "Circuit" : "Superset", g.type === "circuit" && plural(g.rounds, "round"), g.rest && `rest ${restText(g.rest)} between rounds`].filter(Boolean).join(" · ");
+  // A session as blocks of entries. An entry is a single exercise { x }, or a group { group, items: [{ x, tag: "A1" }] }.
+  const layoutOf = (w) => {
+    let letters = 0;
+    return BLOCKS.map(([id, label]) => {
+      const entries = [];
+      w.exercises.filter((x) => x.block === id).forEach((x) => {
+        const group = x.group && find(w.groups, x.group);
+        if (!group) return entries.push({ x });
+        let entry = entries.find((e) => e.group === group);
+        if (!entry) entries.push(entry = { group, letter: String.fromCharCode(65 + letters++ % 26), items: [] });
+        entry.items.push({ x, tag: `${entry.letter}${entry.items.length + 1}` });
+      });
+      return { id, label, entries };
+    }).filter((block) => block.entries.length);
+  };
+  const hasBlocks = (blocks) => blocks.some((b) => b.id !== "main");
+  const exercisesOf = (day) => (day?.sessions ?? []).flatMap((w) => w.exercises);
+  // Sessions written out to read, not edit: in the library, on hover over a day and on a client's profile.
+  const planHtml = (sessions) => sessions.map((w) => {
+    const blocks = layoutOf(w);
+    const item = ({ x, tag }, group) => `<li><span>${tag ? `<b class="ex-tag">${tag}</b> ` : ""}${esc(x.exercise)}</span><span>${esc(exerciseText(x, group))}</span>${x.note ? `<small>${esc(x.note)}</small>` : ""}</li>`;
+    return `<div class="plan">${sessions.length > 1 ? `<h4>${esc(w.name)}</h4>` : ""}${blocks.map((b) => `<div>${hasBlocks(blocks) ? `<h5>${b.label}</h5>` : ""}<ul>${b.entries.map((e) => (e.group ? `<li class="bracket"><b>${groupText(e.group)}</b><ul>${e.items.map((i) => item(i, e.group)).join("")}</ul></li>` : item(e))).join("")}</ul></div>`).join("")}</div>`;
+  }).join("");
+  const sessionsName = (sessions) => (sessions.length > 1 ? `${sessions.length} sessions` : sessions[0]?.name);
 
-  const isBlank = (day) => !day || !(day.rest || day.workout || day.meals || day.tasks);
+  const isBlank = (day) => !day || !(day.rest || day.sessions.length || day.meals || day.tasks);
 
   const dayOn = (client, date) => {
     const program = getProgram(client);
@@ -374,7 +488,7 @@
 
   // The ids a client can check off, grouped by pillar.
   const idsBy = (day) => ({
-    training: (day?.workout?.exercises ?? []).map((x) => `x:${x.id}`),
+    training: exercisesOf(day).map((x) => `x:${x.id}`),
     nutrition: (day?.meals?.items ?? []).map((m) => `m:${m.id}`),
     tasks: (day?.tasks?.tasks ?? []).map((t) => `t:${t.id}`)
   });
@@ -479,15 +593,15 @@
 
   // The last sign of life: a check-off or a message.
   const lastCheckIn = (client) => Math.max(Date.now() - client.seen * 36e5, getMessages(client).findLast((m) => m.from === "client")?.at ?? 0);
-  // The next workout that isn't finished yet: [name, when]
+  // The next workout that isn't finished yet: [name, when, sessions]
   const nextUp = (client) => {
     const { start, days } = getProgram(client);
     const now = daysBetween(start, today());
     const done = scoreDay(client, today())?.training === 100;
-    const i = days.findIndex((d, n) => d?.workout && (n > now || (n === now && !done)));
+    const i = days.findIndex((d, n) => d?.sessions.length && (n > now || (n === now && !done)));
     if (i < 0) return null;
     const date = addDays(start, i);
-    return [days[i].workout.name, i === now ? "today" : i === now + 1 ? "tomorrow" : i - now < 7 ? fmt(date, { weekday: "long" }) : shortDate(date)];
+    return [days[i].sessions.map((w) => w.name).join(" + "), i === now ? "today" : i === now + 1 ? "tomorrow" : i - now < 7 ? fmt(date, { weekday: "long" }) : shortDate(date), days[i].sessions];
   };
 
   // Weeks run Monday to Sunday. A program that begins mid-week keeps its real first day in "first".
@@ -892,22 +1006,29 @@
 
   /* ================= Client profile ================= */
 
-  const resultsHtml = (client, day, date, score) => {
+  // copyButton(pillar): an extra button beside each title
+  const resultsHtml = (client, day, date, score, copyButton = () => "") => {
     const checks = getChecks(client, date, day);
     const sampled = checks.includes(SAMPLE) || !load(KEYS.log, {})[dayKey(client.id, date)];
     // Sample clients sometimes go a little lighter than prescribed.
     const varies = (id, odds) => sampled && rand(`${client.id}|${date}|${id}|actual`) < odds;
-    const line = (id, title, asked, got, missed) => {
+    const line = (id, title, asked, got, missed, tag = "", note = "") => {
       const done = checks.includes(id);
       const changed = done && got !== asked;
-      return `<tr class="${done ? (changed ? "changed" : "done") : "missed"}"><td><b>${esc(title)}</b>${asked ? `<small>${esc(asked)}</small>` : ""}</td><td>${done ? `<b>${changed ? "Done, changed" : "Done"}</b>${got ? `<small>${esc(got)}</small>` : ""}` : `<b>${missed}</b>`}</td></tr>`;
+      return `<tr class="${done ? (changed ? "changed" : "done") : "missed"}"><td><b>${tag ? `<span class="ex-tag">${tag}</span> ` : ""}${esc(title)}</b>${asked ? `<small>${esc(asked)}</small>` : ""}${note ? `<small class="cue">${esc(note)}</small>` : ""}</td><td>${done ? `<b>${changed ? "Done, changed" : "Done"}</b>${got ? `<small>${esc(got)}</small>` : ""}` : `<b>${missed}</b>`}</td></tr>`;
     };
     const rows = {
-      training: (day.workout?.exercises ?? []).map((x) => line(`x:${x.id}`, x.exercise, exerciseText(x), exerciseText(x.weight > 20 && varies(x.id, 0.3) ? { ...x, weight: x.weight - 5 } : x), "Missed")),
+      training: day.sessions.flatMap((w) => {
+        const blocks = layoutOf(w);
+        const did = ({ x, tag }, group) => line(`x:${x.id}`, x.exercise, exerciseText(x, group), exerciseText(["lb", "kg"].includes(x.loadUnit) && x.load > 20 && varies(x.id, 0.3) ? { ...x, load: x.load - 5 } : x, group), "Missed", tag, x.note);
+        const title = (text, kind) => `<tr class="${kind}"><th colspan="2" scope="colgroup">${esc(text)}</th></tr>`;
+        return [day.sessions.length > 1 && title(w.name, "of-session"), ...blocks.flatMap((b) => [hasBlocks(blocks) && title(b.label, "of-block"),
+          ...b.entries.flatMap((e) => (e.group ? [title(groupText(e.group), "of-group"), ...e.items.map((i) => did(i, e.group))] : did(e)))])].filter(Boolean);
+      }),
       nutrition: (day.meals?.items ?? []).map((m) => line(`m:${m.id}`, mealTitle(m), macroText(m), macroText(m.protein > 15 && varies(m.id, 0.25) ? { ...m, protein: m.protein - 8, carbs: m.carbs + 10 } : m), "Not logged")),
       tasks: (day.tasks?.tasks ?? []).map((t) => line(`t:${t.id}`, t.text, "", "", "Missed"))
     };
-    return `<div class="editor-cols review">${PILLARS.map((x) => `<section><h4>${pillarBar(x, score[x[0]], true, x[0] === "training" && day.rest ? "Rest" : "None")}</h4>${rows[x[0]].length
+    return `<div class="editor-cols review">${PILLARS.map((x) => `<section><h4>${pillarBar(x, score[x[0]], true, x[0] === "training" && day.rest ? "Rest" : "None")}${copyButton(x[0])}</h4>${rows[x[0]].length
         ? `<table><thead><tr><th scope="col">Prescribed</th><th scope="col">Completed</th></tr></thead><tbody>${rows[x[0]].join("")}</tbody></table>`
         : `<p class="hint">${x[0] === "training" && day.rest ? "Rest day." : "Nothing prescribed."}</p>`}</section>`).join("")}</div>`;
   };
@@ -971,6 +1092,7 @@
       const p = getProgram(client);
       const avg = averageScores(pastScores(client, p));
       const mood = getMood(client);
+      const next = nextUp(client);
       $("tab-overview").innerHTML = `<dl class="facts"><div><dt>Mood today</dt><dd class="mood-cell">${face(mood)}${mood.label}</dd></div><div><dt>Last check-in</dt><dd>${ago(lastCheckIn(client))}</dd></div><div><dt>Next up</dt><dd>${nextHtml(client)}</dd></div></dl>
       <div class="overview">
         <section><div class="section-head"><h2>Program progress</h2></div>
@@ -981,6 +1103,7 @@
         <section><div class="section-head"><h2>Weight</h2><div class="segments small" id="ranges" role="group" aria-label="Period">${[["month", "4 weeks"], ["program", "Program"], ["all", "All"]].map(([id, label]) => `<button type="button" data-range="${id}">${label}</button>`).join("")}</div></div>
           <p id="weightNow"></p><div class="trend" id="weightChart"></div></section>
         <section><div class="section-head"><h2>Mood over time</h2></div><p class="hint">The last 4 weeks of check-ins</p><div class="trend" id="moodChart"></div></section>
+        ${next ? `<section class="next-workout"><div class="section-head"><h2>Next workout</h2><span class="when">${next[1][0].toUpperCase()}${next[1].slice(1)}</span></div>${next[2].length === 1 ? `<h4>${esc(next[0])}</h4>` : ""}<div class="plans">${planHtml(next[2])}</div></section>` : ""}
       </div>`;
       const weeks = $("tab-overview").querySelector(".week-chart ol");
       const now = weeks.querySelector(".running");
@@ -1178,35 +1301,70 @@
     return n >= min && n <= max && (!whole || Number.isInteger(n)) ? n : NaN;
   };
   const cell = (label, name, value, attrs) => `<input class="cell" data-f="${name}" aria-label="${label}" title="${label}" value="${esc(value ?? "")}" ${attrs}>`;
-  const row = (kind, item, main, cells = "") => `<li class="item-row ${kind}" data-id="${item?.id ?? newId()}"${item?.id ? "" : " data-new"}>
+  const field = (name, label, html) => `<div class="ex-field of-${name}"><span class="ex-label" aria-hidden="true">${label}</span><div>${html}</div></div>`;
+  // Every row is a small card. more: what goes under its first line.
+  const row = (kind, item, main, more = "") => `<li class="item-row ${kind}" data-id="${item?.id ?? newId()}"${item?.id ? "" : " data-new"}>
       <button class="grip" type="button" data-grip aria-label="Reorder. Drag, or use the up and down arrow keys" title="Drag to reorder">${icon("grip")}</button>
-      <div class="row-main">${main}</div>${cells}
+      <div class="row-main">${main}</div>${more}
       <button class="icon-btn" type="button" data-remove aria-label="Remove">${icon("close")}</button></li>`;
   const text = (name, value, max, label) => `<input type="text" data-f="${name}" maxlength="${max}" aria-label="${label}" placeholder="${label}" value="${esc(value ?? "")}">`;
+
+  // Wraps instead of cutting off long text, but stays a single line of text: see the Enter key in wireRows.
+  const area = (name, value, max, label) => `<textarea rows="1" data-f="${name}" maxlength="${max}" aria-label="${label}" placeholder="${label}">${esc(value ?? "")}</textarea>`;
+  const oneLine = (input) => input.value.trim().replace(/\s+/g, " ");
 
   // read() returns { item }, { error, input }, or null for a new row nobody has filled in.
   const ROWS = {
     exercises: {
-      add: "Add exercise", none: "No exercises.",
-      html: (x) => row("exercises", x, text("exercise", x?.exercise, 60, "Exercise"),
-        cell("Sets", "sets", x ? x.sets : 3, 'type="number" min="1" max="20" inputmode="numeric"')
-        + cell("Reps", "reps", x ? x.reps : 10, 'type="text" maxlength="12"')
-        + cell("Weight, lb", "weight", x?.weight, 'type="number" min="0" max="2000" step="any" inputmode="decimal" placeholder="lb"')),
-      read: (f, isNew, id) => {
-        const item = { id, exercise: f("exercise").value.trim(), sets: numberIn(f("sets"), 1, 20), reps: f("reps").value.trim(), weight: numberIn(f("weight"), 0, 2000, false) };
-        if (!item.exercise) return isNew && item.weight === null ? null : { error: "Every exercise needs a name.", input: f("exercise") };
-        if (!item.sets) return { error: "Sets must be a whole number from 1 to 20.", input: f("sets") };
-        if (!item.reps) return { error: "Add reps for every exercise.", input: f("reps") };
-        if (Number.isNaN(item.weight)) return { error: "Weight must be from 0 to 2,000 lb, or blank.", input: f("weight") };
+      add: "Add exercise", none: "No exercises yet",
+      // tag: A1, A2 and so on, inside a superset or circuit
+      html: (x, tag = "") => {
+        const reps = x?.unit ?? "reps";
+        const load = x?.loadUnit ?? "lb";
+        const menu = (name, label, options) => `<select data-f="${name}" aria-label="${label}" title="${label}">${options}</select>`;
+        const pick = (units, value) => units.map(([id, label]) => `<option value="${id}"${id === value ? " selected" : ""}>${label}</option>`).join("");
+        const hintOf = (units, value) => units.find(([id]) => id === value)[2];
+        return `<li class="item-row exercises" data-id="${x?.id ?? newId()}"${x?.id ? "" : " data-new"}>
+          <button class="grip" type="button" data-grip aria-label="Reorder. Drag, or use the up and down arrow keys" title="Drag to reorder">${icon("grip")}</button>
+          <span class="ex-mark"><input type="checkbox" data-pick aria-label="Select to group with other exercises" title="Select to group"><b class="ex-tag">${tag}</b></span>
+          <div class="row-main">${text("exercise", x?.exercise, 60, "Exercise")}</div>
+          <div class="ex-fields">
+            ${field("sets", "Sets", cell("Sets", "sets", x ? x.sets : 3, 'type="number" min="1" max="20" inputmode="numeric"'))}
+            ${field("reps", "Reps", cell("Reps", "reps", x ? x.reps : 10, `type="text" maxlength="12" placeholder="${hintOf(REP_UNITS, reps)}"`)
+              + menu("unit", "Type of reps", `${pick(REP_UNITS.slice(0, 2), reps)}<optgroup label="Time">${pick(REP_UNITS.slice(2, 4), reps)}</optgroup><optgroup label="Distance">${pick(REP_UNITS.slice(4), reps)}</optgroup>`))}
+            ${field("load", "Intensity", cell("Intensity", "load", x?.load, `type="number" step="any" inputmode="decimal" placeholder="${hintOf(LOAD_UNITS, load)}"${load === "body" ? " hidden" : ""}`) + menu("loadUnit", "Type of intensity", pick(LOAD_UNITS, load)))}
+            ${field("rest", "Rest", cell("Rest, such as 90 sec or 2 min", "rest", x?.rest ? restText(x.rest) : "", 'type="text" maxlength="8" placeholder="None"'))}
+          </div>
+          <button class="icon-btn" type="button" data-remove aria-label="Remove">${icon("close")}</button>
+          <button class="link" type="button" data-note${x?.note ? " hidden" : ""}>Add note</button>
+          <textarea data-f="note" rows="1" maxlength="200" aria-label="Note" placeholder="Cues or directions, like 3 sec lowering, pause at bottom"${x?.note ? "" : " hidden"}>${esc(x?.note ?? "")}</textarea></li>`;
+      },
+      // inCircuit: its rounds stand in for sets
+      read: (f, isNew, id, inCircuit) => {
+        const [reps, unit, loadUnit] = [f("reps").value.trim(), f("unit").value, f("loadUnit").value];
+        const [, , , least, most, whole, wrong] = LOAD_UNITS.find(([u]) => u === loadUnit);
+        const load = loadUnit === "body" ? null : numberIn(f("load"), least, most, whole);
+        const item = { id, exercise: f("exercise").value.trim(), sets: numberIn(f("sets"), 1, 20), ...(unit === "reps" ? readReps(reps) : { reps, unit }), load, loadUnit, rest: readRest(f("rest").value), note: f("note").value.trim() };
+        if (!item.exercise) return isNew && load === null && !item.note ? null : { error: "Every exercise needs a name.", input: f("exercise") };
+        if (!item.sets && !inCircuit) return { error: "Sets must be a whole number from 1 to 20.", input: f("sets") };
+        if (!reps) return { error: "Add reps for every exercise.", input: f("reps") };
+        if (item.unit === "range") {
+          const [low, high] = (readReps(reps).unit === "range" ? readReps(reps).reps : "").split("-").map(Number);
+          if (!(low < high)) return { error: "A rep range looks like 8-10.", input: f("reps") };
+          item.reps = `${low}-${high}`;
+        }
+        if (isMeasured(item.unit) && !(Number(item.reps) > 0)) return { error: "Time and distance need a number above 0.", input: f("reps") };
+        if (Number.isNaN(load)) return { error: wrong, input: f("load") };
+        if (Number.isNaN(item.rest)) return { error: "Rest looks like 90 sec or 2 min, up to 60 minutes.", input: f("rest") };
         return { item };
       }
     },
     meals: {
-      add: "Add meal", none: "No meals.",
-      html: (m) => row("meals", m, text("label", m ? m.label : "Meal", 24, "Meal name") + text("food", m?.food, 80, "Food"),
-        MACROS.map(([key, label]) => cell(`${label}, g`, key, m?.[key], 'type="number" min="0" max="500" inputmode="numeric" placeholder="g"')).join("")),
+      add: "Add meal", none: "No meals yet",
+      html: (m) => row("meals", m, text("label", m ? m.label : "Meal", 24, "Meal name"),
+        `${area("food", m?.food, 80, "Food")}<div class="ex-fields">${MACROS.map(([key, label]) => field("macro", label, cell(`${label}, g`, key, m?.[key], 'type="number" min="0" max="500" inputmode="numeric" placeholder="g"'))).join("")}</div>`),
       read: (f, isNew, id) => {
-        const item = { id, label: f("label").value.trim(), food: f("food").value.trim() };
+        const item = { id, label: f("label").value.trim(), food: oneLine(f("food")) };
         let filled = false;
         for (const [key] of MACROS) {
           const grams = numberIn(f(key), 0, 500);
@@ -1219,18 +1377,87 @@
       }
     },
     tasks: {
-      add: "Add task", none: "No tasks.",
-      html: (t) => row("tasks", t, text("text", t?.text, 80, "Task")),
+      add: "Add task", none: "No tasks yet",
+      html: (t) => row("tasks", t, area("text", t?.text, 80, "Task")),
       read: (f, isNew, id) => {
-        const item = { id, text: f("text").value.trim() };
+        const item = { id, text: oneLine(f("text")) };
         return item.text ? { item } : isNew ? null : { error: "A task can't be blank. Use the X to remove it.", input: f("text") };
       }
     }
   };
-  // Column names sit once above each list. The stylesheet hides them while the list is empty.
-  const HEADS = { exercises: ["Sets", "Reps", "Weight"], meals: MACROS.map(([, label]) => label) };
-  // note: helper text, on the left of the Add link.
-  const rowList = (kind, items, note = "") => `<div class="row-table">${HEADS[kind] ? `<div class="col-heads ${kind}" aria-hidden="true">${HEADS[kind].map((label) => `<span>${label}</span>`).join("")}</div>` : ""}<ul class="rows" data-rows="${kind}">${items.map((x) => ROWS[kind].html(x)).join("")}</ul><div class="row-foot">${note}<button class="link add" type="button" data-add="${kind}">${ROWS[kind].add}</button></div></div>`;
+  const addLink = (kind, plus = "+ ") => `<button class="link add" type="button" data-add="${kind}">${plus}${ROWS[kind].add.replace(" ", "<span> ")}</span></button>`;
+  // foot: what goes under the list. In the day editor the Add link sits beside the section's title instead.
+  const rowList = (kind, items, foot = "") => `<div class="row-table"><ul class="rows" data-rows="${kind}">${items.map((x) => ROWS[kind].html(x)).join("")}</ul><p class="none hint">${ROWS[kind].none}</p>${foot && `<div class="row-foot">${foot}</div>`}</div>`;
+
+  /* ----- A session: blocks of exercises, some of them grouped. Shared by the day editor and the workout form. ----- */
+
+  const groupHtml = (g, rows) => {
+    const circuit = g.type === "circuit";
+    return `<li class="ex-group ${g.type}" data-id="${g.id}" data-group="${g.type}"><div class="group-head">
+      <button class="grip" type="button" data-grip aria-label="Reorder this group. Drag, or use the up and down arrow keys" title="Drag to reorder">${icon("grip")}</button>
+      <b>${circuit ? "Circuit" : "Superset"}</b> ·
+      ${circuit ? `<label><input data-g="rounds" type="number" min="1" max="20" inputmode="numeric" aria-label="Rounds" value="${g.rounds ?? 3}"> rounds</label> ·` : ""}
+      <label><span>Rest${circuit ? "" : "<span> between rounds</span>"}</span> <input data-g="rest" type="text" maxlength="8" placeholder="None" aria-label="Rest between rounds, such as 90 sec or 2 min" value="${g.rest ? restText(g.rest) : ""}"></label>
+      <button class="link" type="button" data-ungroup>Ungroup</button></div>
+      <ul class="rows" data-rows="exercises">${rows}</ul>${addLink("exercises")}</li>`;
+  };
+  // form: in the workout form the Add link is under each list, on the right.
+  const blockHtml = (id, entries, form) => `<div class="block" data-block="${id}">
+      <div class="block-head"><h5>${BLOCKS.find(([b]) => b === id)[1]}</h5>${form ? "" : addLink("exercises")}${id === "main" ? "" : `<button class="icon-btn" type="button" data-block-remove aria-label="Remove ${BLOCKS.find(([b]) => b === id)[1]}" title="Remove this block">${icon("close")}</button>`}</div>
+      <div class="row-table"><ul class="rows" data-rows="exercises">${entries.map((e) => (e.group ? groupHtml(e.group, e.items.map((i) => ROWS.exercises.html(i.x, i.tag)).join("")) : ROWS.exercises.html(e.x))).join("")}</ul><p class="none hint">${ROWS.exercises.none}</p>
+      <div class="row-foot"><div class="group-tools"><span class="hint">Tick two or more to group</span><button class="outline" type="button" data-group-as="superset" disabled>Superset</button><button class="outline" type="button" data-group-as="circuit" disabled>Circuit</button></div>${form ? addLink("exercises", "") : ""}</div></div></div>`;
+  const sessionHtml = (w, form) => {
+    const blocks = w ? layoutOf(w) : [];
+    const of = (id) => blocks.find((b) => b.id === id)?.entries;
+    return `<div class="session" data-id="${w?.id ?? newId()}">
+      ${form ? "" : `<div class="session-head"><input class="workout-name" type="text" data-name maxlength="40" aria-label="Workout name" placeholder="Name, like AM Lift" value="${esc(w?.name ?? "")}">${addLink("exercises")}<button class="icon-btn" type="button" data-session-remove aria-label="Remove this session" title="Remove this session">${icon("close")}</button></div>`}
+      ${BLOCKS.filter(([id]) => id === "main" || of(id)).map(([id]) => blockHtml(id, of(id) ?? (form && !w ? [{}] : []), form)).join("")}
+      <div class="session-foot">${BLOCKS.filter(([id]) => id !== "main").map(([id, label]) => `<button class="outline" type="button" data-block-add="${id}"${of(id) ? " hidden" : ""}>+ ${label}</button>`).join("")}</div></div>`;
+  };
+
+  const readRow = (el, kind, ...more) => ROWS[kind].read((name) => el.querySelector(`[data-f="${name}"]`), "new" in el.dataset, el.dataset.id, ...more);
+  // Reads one session. Like readRows, exercises with a mistake are left out and reported, unless flag is false.
+  const readSession = (box, flag = true) => {
+    const exercises = [];
+    const groups = [];
+    let problem = null;
+    const wrong = (input, message) => { if (flag) input.setAttribute("aria-invalid", "true"); problem ??= message; };
+    if (flag) box.querySelectorAll("[aria-invalid]").forEach((input) => input.removeAttribute("aria-invalid"));
+    const readOne = (el, inCircuit) => {
+      const result = readRow(el, "exercises", inCircuit);
+      if (result?.error) wrong(result.input, result.error);
+      return result?.item;
+    };
+    box.querySelectorAll("[data-block]").forEach((part) => {
+      const { block } = part.dataset;
+      [...part.querySelector("[data-rows]").children].forEach((el) => {
+        if (!el.matches(".ex-group")) {
+          const x = readOne(el);
+          return x && exercises.push({ ...x, block, group: null });
+        }
+        const type = el.dataset.group;
+        const [roundsBox, restBox] = ["rounds", "rest"].map((name) => el.querySelector(`[data-g="${name}"]`));
+        const rounds = roundsBox && numberIn(roundsBox, 1, 20);
+        const rest = readRest(restBox.value);
+        if (roundsBox && !rounds) wrong(roundsBox, "Rounds must be a whole number from 1 to 20.");
+        if (Number.isNaN(rest)) wrong(restBox, "Rest looks like 90 sec or 2 min, up to 60 minutes.");
+        const rows = [...el.querySelectorAll(".item-row")].map((row) => readOne(row, !!roundsBox)).filter(Boolean);
+        const together = rows.length > 1;
+        if (together) groups.push({ id: el.dataset.id, type, rounds: rounds || null, rest: rest || null });
+        rows.forEach((x) => exercises.push({ ...x, sets: rounds || x.sets, rest: together ? null : x.rest, block, group: together ? el.dataset.id : null }));
+      });
+    });
+    return { exercises, groups, error: problem };
+  };
+  // Everything in a session's form as plain values, to notice changes. New rows nobody has filled in don't count.
+  const sessionPrint = (box) => {
+    const row = (el) => readRow(el, "exercises") && [el.dataset.id, ...[...el.querySelectorAll("[data-f]")].map((input) => (input.validity.badInput ? "?" : input.value.trim()))];
+    return [...box.querySelectorAll("[data-block]")].map((part) => [part.dataset.block, [...part.querySelector("[data-rows]").children].map((el) => {
+      if (!el.matches(".ex-group")) return row(el);
+      const rows = [...el.querySelectorAll(".item-row")].map(row).filter(Boolean);
+      return rows.length ? [el.dataset.id, ...[...el.querySelectorAll("[data-g]")].map((input) => input.value.trim()), rows] : null;
+    }).filter(Boolean)]).filter(([, rows]) => rows.length);
+  };
 
   // Reads a list of rows. Rows with a mistake are left out and reported, unless flag is false.
   const readRows = (root, kind, flag = true) => {
@@ -1238,7 +1465,7 @@
     let problem = null;
     root.querySelectorAll(`[data-rows="${kind}"] > .item-row`).forEach((el) => {
       if (flag) el.querySelectorAll("[aria-invalid]").forEach((input) => input.removeAttribute("aria-invalid"));
-      const result = ROWS[kind].read((name) => el.querySelector(`[data-f="${name}"]`), "new" in el.dataset, el.dataset.id);
+      const result = readRow(el, kind);
       if (!result) return;
       if (result.item) return items.push(result.item);
       if (flag) result.input.setAttribute("aria-invalid", "true");
@@ -1247,45 +1474,141 @@
     return { items, error: problem };
   };
 
-  // Adding, removing and reordering rows anywhere inside root. changed(input) runs after every edit.
+  // A1, A2, B1... count the groups of a session from the top.
+  const relabel = (root) => root.querySelectorAll(".session").forEach((box) => box.querySelectorAll(".ex-group").forEach((group, n) => {
+    group.querySelectorAll(".ex-tag").forEach((tag, i) => { tag.textContent = `${String.fromCharCode(65 + n % 26)}${i + 1}`; });
+  }));
+  // Asks before removing something that has exercises in it.
+  const askRemove = (box, name, go) => {
+    const count = [...box.querySelectorAll(".item-row")].filter((el) => readRow(el, "exercises")).length;
+    if (!count) return go();
+    openSheet({ title: `Remove ${name}?`, submit: "Remove", small: true, danger: true, body: `<p>This takes out ${plural(count, "exercise")}.</p>`, onSubmit: () => { go(); } });
+  };
+  const ungroup = (group) => {
+    const [rounds, rest] = ["rounds", "rest"].map((name) => group.querySelector(`[data-g="${name}"]`)?.value);
+    group.querySelectorAll(".item-row").forEach((el) => {
+      if (rounds) el.querySelector('[data-f="sets"]').value = rounds;
+      el.querySelector('[data-f="rest"]').value ||= rest;
+      el.querySelector(".ex-tag").textContent = "";
+      group.before(el);
+    });
+    group.remove();
+  };
+  // Keeps the box beside a type menu in step: its example, and no box at all for bodyweight.
+  const syncUnit = (menu) => {
+    const reps = menu.dataset.f === "unit";
+    const input = menu.previousElementSibling;
+    const [, , hint, least, most, whole] = (reps ? REP_UNITS : LOAD_UNITS).find(([id]) => id === menu.value);
+    input.placeholder = hint;
+    input.hidden = menu.value === "body";
+    // A value that makes no sense in the new type is cleared.
+    const fits = !reps ? !Number.isNaN(numberIn(input, least, most, whole)) : menu.value === "range" ? readReps(input.value).unit === "range" : !isMeasured(menu.value) || Number(input.value) > 0;
+    if (!fits) input.value = "";
+  };
+
+  // Everything that edits rows anywhere inside root: adding, removing, reordering, grouping, blocks and sessions.
+  // changed(input) runs after every edit.
   const wireRows = (root, changed) => {
+    const done = (focus) => {
+      relabel(root);
+      syncPicks();
+      changed();
+      focus?.focus();
+    };
+    const picked = (block) => [...block.querySelectorAll("[data-pick]:checked")].map((box) => box.closest(".item-row")).filter((el) => !el.closest(".ex-group"));
+    const syncPicks = () => root.querySelectorAll("[data-block]").forEach((block) => {
+      const few = picked(block).length < 2;
+      block.querySelectorAll("[data-group-as]").forEach((button) => { button.disabled = few; });
+    });
     root.addEventListener("click", (e) => {
-      const add = e.target.closest("[data-add]");
+      const hit = (name) => e.target.closest(`[data-${name}]`);
+      const add = hit("add");
       if (add) {
-        const list = add.closest(".row-table").querySelector(`[data-rows="${add.dataset.add}"]`);
-        list.insertAdjacentHTML("beforeend", ROWS[add.dataset.add].html());
-        const input = list.lastElementChild.querySelector(add.dataset.add === "meals" ? '[data-f="food"]' : "input");
-        input.focus();
-      } else if (e.target.closest("[data-remove]")) {
+        const kind = add.dataset.add;
+        const list = kind !== "exercises" ? add.closest("section, form").querySelector(`[data-rows="${kind}"]`)
+          : (add.closest(".ex-group") ?? add.closest("[data-block]") ?? add.closest(".session, section, form").querySelector('[data-block="main"]')).querySelector("[data-rows]");
+        list.insertAdjacentHTML("beforeend", ROWS[kind].html());
+        relabel(root);
+        list.lastElementChild.querySelector({ exercises: '[data-f="exercise"]', meals: '[data-f="food"]' }[kind] ?? "[data-f]").focus();
+      } else if (hit("remove")) {
         const item = e.target.closest(".item-row");
-        const button = item.parentElement.parentElement.querySelector("[data-add]");
+        const group = item.closest(".ex-group");
+        const place = item.closest("[data-block]") ?? item.closest("section, form");
         item.remove();
-        changed();
-        button.focus();
+        if (group && group.querySelectorAll(".item-row").length < 2) ungroup(group);
+        done([...place.querySelectorAll("[data-add]"), ...(place.closest("section, form")?.querySelectorAll("[data-add]") ?? [])].find((el) => el.getClientRects().length));
+      } else if (hit("note")) {
+        const note = e.target.closest(".item-row").querySelector('[data-f="note"]');
+        hit("note").hidden = true;
+        note.hidden = false;
+        note.focus();
+      } else if (hit("group-as")) {
+        const rows = picked(hit("group-as").closest("[data-block]"));
+        const type = hit("group-as").dataset.groupAs;
+        const value = (name) => rows.map((el) => el.querySelector(`[data-f="${name}"]`).value).find(Boolean);
+        rows[0].insertAdjacentHTML("beforebegin", groupHtml({ id: newId(), type, rounds: Number(value("sets")) || 3, rest: readRest(value("rest") ?? "") || null }, ""));
+        const group = rows[0].previousElementSibling;
+        rows.forEach((el) => { el.querySelector("[data-pick]").checked = false; group.querySelector("[data-rows]").append(el); });
+        done(group.querySelector('[data-g="rest"]'));
+      } else if (hit("ungroup")) {
+        const first = e.target.closest(".ex-group").querySelector('[data-f="exercise"]');
+        ungroup(e.target.closest(".ex-group"));
+        done(first);
+      } else if (hit("block-add")) {
+        const session = e.target.closest(".session");
+        const { blockAdd } = hit("block-add").dataset;
+        session.querySelector('[data-block="main"]').insertAdjacentHTML(blockAdd === "warmup" ? "beforebegin" : "afterend", blockHtml(blockAdd, [{}], !!e.target.closest(".sheet")));
+        hit("block-add").hidden = true;
+        done(session.querySelector(`[data-block="${blockAdd}"] [data-f="exercise"]`));
+      } else if (hit("block-remove")) {
+        const block = e.target.closest("[data-block]");
+        const button = block.closest(".session").querySelector(`[data-block-add="${block.dataset.block}"]`);
+        askRemove(block, BLOCKS.find(([id]) => id === block.dataset.block)[1], () => { block.remove(); button.hidden = false; done(button); });
+      } else if (hit("session-add")) {
+        const list = e.target.closest("section").querySelector(".sessions");
+        list.insertAdjacentHTML("beforeend", sessionHtml());
+        done(list.lastElementChild.querySelector("[data-name]"));
+      } else if (hit("session-remove")) {
+        const session = e.target.closest(".session");
+        const list = session.parentElement;
+        askRemove(session, session.querySelector("[data-name]").value.trim() || "this session", () => { session.remove(); done(list.querySelector("[data-name]")); });
       }
     });
-    root.addEventListener("input", (e) => { if (e.target.closest(".item-row")) changed(e.target); });
+    root.addEventListener("input", (e) => {
+      if (e.target.matches("[data-pick]")) return syncPicks();
+      if (e.target.matches('[data-f="unit"], [data-f="loadUnit"]')) syncUnit(e.target);
+      if (e.target.closest(".item-row, .group-head, .session-head")) changed(e.target);
+    });
+    const movable = (grip) => grip.closest(".item-row, .ex-group");
     root.addEventListener("keydown", (e) => {
+      // Food and tasks wrap, but Enter does what it does in any one-line box.
+      if (e.key === "Enter" && !e.isComposing && e.target.matches('[data-f="food"], [data-f="text"]')) {
+        e.preventDefault();
+        return e.target.form?.requestSubmit();
+      }
       const grip = e.target.closest("[data-grip]");
       if (!grip || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
       e.preventDefault();
-      const item = grip.closest(".item-row");
+      const item = movable(grip);
       const other = e.key === "ArrowUp" ? item.previousElementSibling : item.nextElementSibling;
       if (!other) return;
       e.key === "ArrowUp" ? other.before(item) : other.after(item);
-      grip.focus();
-      changed();
+      done(grip);
     });
     root.addEventListener("pointerdown", (e) => {
       const grip = e.target.closest("[data-grip]");
       if (!grip || e.button) return;
       e.preventDefault();
-      const item = grip.closest(".item-row");
+      const item = movable(grip);
       const list = item.parentElement;
       const order = () => [...list.children].map((el) => el.dataset.id).join();
       const before = order();
       item.classList.add("moving");
+      const column = item.closest(".col-body");
       const move = (ev) => {
+        // Near the top or bottom of a long column, the column scrolls along.
+        const edge = column?.getBoundingClientRect();
+        if (edge) column.scrollTop += ev.clientY < edge.top + 36 ? -14 : ev.clientY > edge.bottom - 36 ? 14 : 0;
         const next = [...list.children].filter((el) => el !== item).find((el) => {
           const box = el.getBoundingClientRect();
           return ev.clientY < box.top + box.height / 2;
@@ -1298,7 +1621,7 @@
         document.removeEventListener("pointercancel", stop);
         item.classList.remove("moving");
         grip.focus();
-        if (order() !== before) changed();
+        if (order() !== before) done(grip);
       };
       document.addEventListener("pointermove", move);
       document.addEventListener("pointerup", stop);
@@ -1324,9 +1647,9 @@
     return [t.items.length > 1 ? plural(t.items.length, "meal") : `${calories(sum)} calories`, `${sum.protein} g protein`, ...(allDay ? ["Full day", ...t.tags.filter((tag) => !DAY_TAGS.includes(tag))] : t.tags)].join(" · ");
   };
   // Everything in an item that search looks through.
-  const searchText = (t) => [t.name, ...t.tags, ...(t.exercises ?? []).map((x) => x.exercise), ...(t.items ?? []).map((m) => `${m.label} ${m.food}`), ...(t.tasks ?? []).map((x) => x.text)].join(" ").toLowerCase();
+  const searchText = (t) => [t.name, ...t.tags, ...(t.exercises ?? []).flatMap((x) => [x.exercise, x.note]), ...(t.groups ?? []).map((g) => g.type), ...(t.exercises ? layoutOf(t).filter((b) => b.id !== "main").map((b) => b.label) : []), ...(t.items ?? []).map((m) => `${m.label} ${m.food}`), ...(t.tasks ?? []).map((x) => x.text)].join(" ").toLowerCase();
   const detailOf = (kind, t) => {
-    if (kind === "workouts") return `<ul>${t.exercises.map((x) => `<li><span>${esc(x.exercise)}</span><span>${esc(exerciseText(x))}</span></li>`).join("")}</ul>`;
+    if (kind === "workouts") return planHtml([t]);
     if (kind === "tasks") return `<ul>${t.tasks.map((x) => `<li><span>${esc(x.text)}</span></li>`).join("")}</ul>`;
     const sum = mealTotals(t.items);
     return `<ul class="foods">${t.items.map((m) => `<li><b>${esc(mealTitle(m))}</b><small>${macroText(m)}</small></li>`).join("")}</ul>${t.items.length > 1 ? `<p class="hint">Total: ${calories(sum).toLocaleString()} calories, ${macroText(sum)}</p>` : ""}`;
@@ -1453,18 +1776,21 @@
     };
     const blank = [undefined];
 
-    const rowsForm = (kind, key, items, missing, note) => ({
-      html: rowList(kind, items, note),
+    const rowsForm = (kind, key, items, missing, note = "") => ({
+      html: rowList(kind, items, `${note}${addLink(kind, "")}`),
       read: (form) => {
         const { items: rows, error } = readRows(form, kind);
         return error ? { error } : rows.length ? { [key]: rows } : { error: missing };
       }
     });
     const FORMS = {
-      workouts: (t) => {
-        const note = '<p class="hint">Reps can be a number, a range or a time, like 8, 8-10 or 45 sec. Leave weight blank for bodyweight.</p>';
-        return rowsForm("exercises", "exercises", t?.exercises ?? blank, "Add at least one exercise.", note);
-      },
+      workouts: (t) => ({
+        html: sessionHtml(t, true),
+        read: (form) => {
+          const { exercises, groups, error } = readSession(form);
+          return error ? { error } : exercises.length ? { exercises, groups } : { error: "Add at least one exercise." };
+        }
+      }),
       tasks: (t) => rowsForm("tasks", "tasks", t?.tasks ?? blank, "Add at least one task."),
       meals: (t) => {
         const form = rowsForm("meals", "items", t?.items ?? [], "Fill in at least one meal.", '<p class="hint" data-total></p>');
@@ -1675,7 +2001,7 @@
       resetView();
       render();
     };
-    const emptyDay = () => ({ rest: false, workout: null, meals: null, tasks: null });
+    const emptyDay = () => ({ rest: false, sessions: [], meals: null, tasks: null });
 
     /* ----- Editing: every change goes through commit, so it is saved and can be undone ----- */
 
@@ -1714,13 +2040,23 @@
     };
     // Tasks add up. One the day already has isn't repeated.
     const addTasks = (old, added) => (!old || !added ? added : { ...old, tasks: [...old.tasks, ...freshIds(added.tasks.filter((t) => !old.tasks.some((o) => sameName(o.text, t.text))), old.tasks)] });
+    // Exercises are checked off by id, so a day never holds the same id twice.
+    const addSessions = (old, added) => {
+      const taken = old.flatMap((w) => [w, ...w.exercises]);
+      return [...old, ...freshIds(added, taken).map((w) => ({ ...w, exercises: freshIds(w.exercises, taken) }))];
+    };
     // A day with an item from the library or the clipboard added to it.
-    const withItem = (old, item) => {
+    // join: a session is waiting to be filled in, so a workout goes there instead of replacing the one there is.
+    const withItem = (old, item, join = false) => {
       const library = getLibrary();
       if (item.kind === "copy") return clone(item.day);
       const day = clone(old) ?? emptyDay();
-      if (item.kind === "rest") { day.rest = true; day.workout = null; }
-      else if (item.kind === "workouts") { day.rest = false; day.workout = clone(find(library.workouts, item.id)); }
+      if (item.kind === "rest") { day.rest = true; day.sessions = []; }
+      else if (item.kind === "workouts") {
+        const added = [clone(find(library.workouts, item.id))];
+        day.rest = false;
+        day.sessions = join || day.sessions.length > 1 ? addSessions(day.sessions, added) : added;
+      }
       else if (item.kind === "meals") day.meals = addMeals(day.meals, clone(find(library.meals, item.id)));
       else day.tasks = addTasks(day.tasks, clone(find(library.tasks, item.id)));
       return day;
@@ -1728,9 +2064,10 @@
     const apply = (i, item) => {
       // The day in the editor only changes through its draft.
       if (i === openDay) {
-        const draft = readDraft();
+        const draft = readDraft(true);
         if (!draft) return false;
-        drawDraft(withItem(draft.day, item));
+        const filled = draft.day?.sessions.length ?? 0;
+        drawDraft(withItem(draft.day, item, filled > 0 && $("dayEditor").querySelectorAll(".session").length > filled));
       } else {
         if (!commit((p) => { p.days[i] = withItem(p.days[i], item); })) return false;
         focusDay(i);
@@ -1757,6 +2094,13 @@
       focusDay(i);
     };
 
+    // The parts of a day that can be copied on their own. join: how one is added to what a day already has.
+    const SECTIONS = {
+      sessions: { name: "workout", title: "Workout", has: (d) => !!d?.sessions.length, join: addSessions, joins: "Joins the day as another session." },
+      meals: { name: "meals", title: "Meals", has: (d) => !!d?.meals?.items.length, join: (old, added) => ({ ...old, items: [...old.items, ...freshIds(added.items, old.items)] }), joins: "Joins the meals already there." },
+      tasks: { name: "tasks", title: "Tasks", has: (d) => !!d?.tasks?.tasks.length, join: addTasks, joins: "Joins the tasks already there, without repeats." }
+    };
+
     /* ----- Drawing ----- */
 
     const isPast = (p, i) => !!p.start && dateIn(p, i) < today();
@@ -1768,11 +2112,12 @@
       const past = isPast(p, i);
       const name = dayName(p, i, SHORT_DAY);
       const score = past ? scoreDay(client, date, p) : null;
-      const training = day?.workout && [day.workout.name, plural(day.workout.exercises.length, "exercise")];
+      const sessions = day?.sessions ?? [];
+      const training = sessions.length && [sessionsName(sessions), plural(exercisesOf(day).length, "exercise")];
       const meals = day?.meals?.items ?? [];
       const tasks = day?.tasks?.tasks ?? [];
       const lines = [
-        training && ["train", "training", `<b>${esc(training[0])}</b>`, training.join(", ")],
+        training && ["train", "training", `<b>${esc(training[0])}</b>`, `${training[0]}${sessions.length > 1 ? ` (${sessions.map((w) => w.name).join(", ")})` : ""}, ${training[1]}`],
         meals.length && ["eat", "nutrition", meals.length, mealsLine(meals)],
         tasks.length && ["tasks", "tasks", tasks.length, plural(tasks.length, "task")]
       ].filter(Boolean);
@@ -1783,8 +2128,8 @@
         <button class="day-main" type="button" aria-expanded="${i === openDay}" aria-label="${name}${isToday ? ", today" : ""}: ${esc(spoken)}">
           <span class="day-date">${isToday ? `<span class="today-tag">Today ${toDate(date).getDate()}</span>` : date ? `${fmt(date, { weekday: "short" })} ${toDate(date).getDate()}` : weekday(i, "short")}${results ? ` <span class="overall">${score.overall}%</span>` : ""}</span>
           ${day?.rest ? '<span class="rest-mark">Rest</span>' : ""}
-          ${results ? `${day.workout ? `<b class="past-name">${esc(day.workout.name)}</b>` : ""}${PILLARS.map((x) => pillarBar(x, score[x[0]], false, x[0] === "training" && day.rest ? "Rest" : "None")).join("")}`
-            : lines.map(([symbol, pillar, html, title]) => `<span class="line p-${pillar}" title="${esc(title)}">${icon(symbol)}<span>${html}</span></span>`).join("") + (past && day ? '<span class="hint">No results</span>' : "")}
+          ${results ? `${sessions.length ? `<b class="past-name">${esc(sessionsName(sessions))}</b>` : ""}${PILLARS.map((x) => pillarBar(x, score[x[0]], false, x[0] === "training" && day.rest ? "Rest" : "None")).join("")}`
+            : lines.map(([symbol, pillar, html]) => `<span class="line p-${pillar}">${icon(symbol)}<span>${html}</span></span>`).join("") + (past && day ? '<span class="hint">No results</span>' : "")}
         </button>
         <div class="day-tools"><button type="button" data-act="copy" aria-label="Copy ${name}" title="Copy day">${icon("copy")}</button></div>
       </div>`;
@@ -1814,7 +2159,7 @@
         $("planTitle").textContent = p.name;
         $("planAbout").innerHTML = `<p>${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p>`;
       }
-      const counts = Array.from({ length: p.weeks }, (_, w) => p.days.slice(w * 7, w * 7 + 7).filter((d) => d?.workout).length);
+      const counts = Array.from({ length: p.weeks }, (_, w) => p.days.slice(w * 7, w * 7 + 7).reduce((sum, d) => sum + (d?.sessions.length ?? 0), 0));
       const [low, high] = [Math.min(...counts), Math.max(...counts)];
       const unplanned = p.days.filter((d) => !d).length;
       $("summary").innerHTML = !fixed && unplanned === p.days.length ? '<span class="hint">Drag items onto the days, or select a day to write your own.</span>' : [
@@ -1918,10 +2263,18 @@
       draw();
       changed?.();
     }
+    // Remembers how far each column of the open day is scrolled. The function it returns puts them back after a redraw.
+    function columnScroll() {
+      const columns = () => [...($("dayEditor")?.querySelectorAll(".col-body") ?? [])];
+      const day = $("dayEditor")?.dataset.i;
+      const tops = columns().map((el) => el.scrollTop);
+      return () => { if ($("dayEditor")?.dataset.i === day) columns().forEach((el, n) => { el.scrollTop = tops[n] ?? 0; }); };
+    }
     function draw() {
       if (fixed && !findClient(client.id)) return; // deleted in another tab; the profile page moves on
       const p = program();
       weeksBox.style.minHeight = "";
+      const rescroll = columnScroll();
       const editing = dirty ? $("dayEditor") : null; // unsaved edits stay on screen, exactly as typed
       if (openDay !== null && openDay >= p.days.length) openDay = null;
       $("undo").disabled = !undoStack.length;
@@ -1940,6 +2293,7 @@
         draftDay = p.days[openDay];
         baseline = fingerprint();
       }
+      rescroll();
       syncAdd();
     }
     // Only the current week starts open. A build, or a program that hasn't started, opens on week 1.
@@ -1973,13 +2327,21 @@
       </section>`;
     };
 
-    const formHtml = (day) => `<div class="editor-cols">
-        <section><h4 class="p-training">${icon("train")}Workout</h4>${day?.rest ? '<p class="hint">Rest day. Adding an exercise turns it into a training day.</p>' : ""}
-          <input class="workout-name" type="text" data-name maxlength="40" aria-label="Workout name" placeholder="Workout name" value="${esc(day?.workout?.name ?? "")}"${day?.workout ? "" : " hidden"}>
-          ${rowList("exercises", day?.workout?.exercises ?? [])}</section>
-        <section><h4 class="p-nutrition">${icon("eat")}Meals <span class="hint" data-macros></span></h4>${rowList("meals", day?.meals?.items ?? [])}</section>
-        <section><h4 class="p-tasks">${icon("tasks")}Tasks</h4>${rowList("tasks", day?.tasks?.tasks ?? [])}</section>
-      </div><p class="error" role="alert"></p>`.replace("data-macros></span>", `data-macros>${day?.meals ? macroText(mealTotals(day.meals.items)) : ""}</span>`);
+    // Copies one section to other days.
+    const copyIcon = (key) => `<button class="icon-btn copy-section" type="button" data-do="copy-${key}" aria-label="Copy ${SECTIONS[key].name} to other days" title="Copy ${SECTIONS[key].name} to other days">${icon("copy")}</button>`;
+    const formHtml = (day) => {
+      const title = (key, pillar, symbol, kind, more = "") => `<div class="sec-head"><h4 class="p-${pillar}">${icon(symbol)}${SECTIONS[key].title}</h4>${addLink(kind)}${copyIcon(key)}${more}</div>`;
+      const sessions = day?.sessions.length ? day.sessions : [null];
+      const macros = `<span class="hint" data-macros>${day?.meals ? macroText(mealTotals(day.meals.items)) : ""}</span>`;
+      const column = (name, head, body) => `<section class="col ${name}">${head}<div class="col-body">${body}</div></section>`;
+      return `<div class="editor-cols form">
+        ${column("training", title("sessions", "training", "train", "exercises"), `${day?.rest ? '<p class="hint">Rest day. Adding an exercise turns it into a training day.</p>' : ""}
+          <div class="sessions">${sessions.map((w) => sessionHtml(w)).join("")}</div>
+          <button class="outline" type="button" data-session-add>+ Add session</button>`)}
+        ${column("nutrition", title("meals", "nutrition", "eat", "meals", macros), rowList("meals", day?.meals?.items ?? []))}
+        ${column("tasks", title("tasks", "tasks", "tasks", "tasks"), rowList("tasks", day?.tasks?.tasks ?? []))}
+      </div><p class="error" role="alert"></p>`;
+    };
 
     const reviewHtml = (p, day, date) => {
       const score = scoreDay(client, date, p);
@@ -1987,7 +2349,7 @@
       const mood = moodOn(client, date, score);
       const note = noteOn(client, date, score);
       return `<div class="feedback"><strong class="overall">${score.overall ?? 0}%</strong><span class="mood-cell">${face(mood)}${mood.label}</span><p>${note ? `"${esc(note)}"` : '<span class="hint">No note from the client.</span>'}</p></div>
-        ${resultsHtml(client, day, date, score)}`;
+        ${resultsHtml(client, day, date, score, (pillar) => copyIcon({ training: "sessions", nutrition: "meals", tasks: "tasks" }[pillar]))}`;
     };
 
     /* The form is the draft. Nothing reaches the program until Save. */
@@ -1998,25 +2360,43 @@
     const fingerprint = () => {
       if (!isForm()) return "";
       const box = $("dayEditor");
-      const rows = ["exercises", "meals", "tasks"].map((kind) => [...box.querySelectorAll(`[data-rows="${kind}"] > .item-row`)]
-        .filter((el) => ROWS[kind].read((name) => el.querySelector(`[data-f="${name}"]`), "new" in el.dataset, el.dataset.id))
-        .map((el) => [el.dataset.id, ...[...el.querySelectorAll("input")].map((input) => (input.validity.badInput ? "?" : input.value.trim()))]));
-      const training = rows[0].length > 0;
-      return JSON.stringify([!training && box.dataset.rest === "true", training && box.querySelector("[data-name]").value.trim(), rows]);
+      const rows = ["meals", "tasks"].map((kind) => [...box.querySelectorAll(`[data-rows="${kind}"] > .item-row`)].filter((el) => readRow(el, kind))
+        .map((el) => [el.dataset.id, ...[...el.querySelectorAll("[data-f]")].map((input) => (input.validity.badInput ? "?" : input.value.trim()))]));
+      const all = [...box.querySelectorAll(".session")].map((el) => [el.querySelector("[data-name]").value.trim(), sessionPrint(el)]);
+      // A session without exercises only counts once it has been given a name next to another one.
+      const sessions = all.filter(([name, blocks]) => blocks.length || (name && all.length > 1));
+      return JSON.stringify([!sessions.length && box.dataset.rest === "true", sessions, rows]);
     };
 
+    // The sessions in the form. filling: an empty session is about to get a workout, so it isn't a mistake.
+    const readSessions = (box, filling = false) => {
+      const boxes = [...box.querySelectorAll(".session")];
+      const sessions = [];
+      let problem = null;
+      boxes.forEach((el, n) => {
+        const { exercises, groups, error } = readSession(el);
+        const input = el.querySelector("[data-name]");
+        const name = input.value.trim();
+        problem ??= error;
+        if (exercises.length) return sessions.push({ id: el.dataset.id, name: name || (boxes.length > 1 ? `Session ${n + 1}` : "Workout"), exercises, groups });
+        if (error || !name || boxes.length === 1 || filling) return;
+        input.setAttribute("aria-invalid", "true");
+        problem ??= `Add an exercise to ${name}, or remove that session.`;
+      });
+      return { sessions, error: problem };
+    };
     // Reads the form into a day. Returns null, with the problem shown, if something needs fixing.
-    const readDraft = () => {
+    const readDraft = (filling) => {
       if (!isForm()) return { day: clone(program().days[openDay]) };
       const box = $("dayEditor");
-      const [exercises, meals, tasks] = ["exercises", "meals", "tasks"].map((kind) => readRows(box, kind));
-      const error = exercises.error ?? meals.error ?? tasks.error;
+      const training = readSessions(box, filling);
+      const [meals, tasks] = ["meals", "tasks"].map((kind) => readRows(box, kind));
+      const error = training.error ?? meals.error ?? tasks.error;
       box.querySelector(".error").textContent = error ?? "";
       if (error) { box.querySelector("[aria-invalid]").focus(); return null; }
-      const name = box.querySelector("[data-name]").value.trim();
       const day = {
-        rest: !exercises.items.length && box.dataset.rest === "true",
-        workout: exercises.items.length ? { id: draftDay?.workout?.id ?? newId(), name: name || "Workout", exercises: exercises.items } : null,
+        rest: !training.sessions.length && box.dataset.rest === "true",
+        sessions: training.sessions,
         meals: meals.items.length ? { id: draftDay?.meals?.id ?? newId(), name: draftDay?.meals?.name ?? "Meals", items: meals.items } : null,
         tasks: tasks.items.length ? { id: draftDay?.tasks?.id ?? newId(), name: draftDay?.tasks?.name ?? "Tasks", tasks: tasks.items } : null
       };
@@ -2030,11 +2410,11 @@
       const state = box.querySelector(".draft-state");
       state.classList.remove("saved");
       state.textContent = dirty ? "Unsaved changes" : "";
-      box.querySelector("[data-name]").hidden = !box.querySelector(".item-row.exercises");
+
       const meals = readRows(box, "meals", false).items;
       box.querySelector("[data-macros]").textContent = meals.length ? macroText(mealTotals(meals)) : "";
       // Once a mistake has been pointed out, clear it as soon as it's fixed.
-      if (box.querySelector(".error").textContent) box.querySelector(".error").textContent = ["exercises", "meals", "tasks"].map((kind) => readRows(box, kind).error).find(Boolean) ?? "";
+      if (box.querySelector(".error").textContent) box.querySelector(".error").textContent = [readSessions(box), ...["meals", "tasks"].map((kind) => readRows(box, kind))].map((r) => r.error).find(Boolean) ?? "";
     };
 
     // Redraws the form around a changed draft, such as a pasted day, without saving it.
@@ -2045,7 +2425,9 @@
         render();
       }
       draftDay = isBlank(day) ? null : day;
+      const rescroll = columnScroll();
       $("dayEditor").outerHTML = editorHtml(program(), openDay, draftDay);
+      rescroll();
       // An emptied past day has no results to show, so the form is always what gets drawn here.
       draftChanged();
       $("dayEditor").focus({ preventScroll: true });
@@ -2097,7 +2479,7 @@
     window.addEventListener("beforeunload", (e) => { if (dirty || unsaved()) e.preventDefault(); });
 
     wireRows(weeksBox, draftChanged);
-    weeksBox.addEventListener("input", (e) => { if (e.target.matches("[data-name]")) draftChanged(); });
+
 
     const showDay = (i) => {
       openDay = i;
@@ -2128,6 +2510,7 @@
       const i = openDay;
       if (act === "close") return closeEditor();
       if (act === "copy") return copyDay(i);
+      if (act.startsWith("copy-")) return copySection(act.slice(5));
       if (act === "paste") return apply(i, clipboard);
       if (act === "rest") return apply(i, { kind: "rest" });
       if (act === "clear") return drawDraft(null);
@@ -2145,6 +2528,72 @@
       }
       guard(() => { editPast = act === "edit"; render(); focusDay(i); });
     };
+
+    /* ----- Copying one section to other days ----- */
+
+    function copySection(key) {
+      const { name, title, has, join, joins } = SECTIONS[key];
+      const from = openDay;
+      const draft = dirty ? readDraft() : { day: program().days[from] };
+      if (!draft) return;
+      const source = clone(draft.day?.[key]);
+      if (!has(draft.day)) return toast(`This day has no ${name} to copy.`);
+      const p = program();
+      const chosen = new Set();
+      let replace = false;
+      const cellOf = (i) => {
+        const full = has(p.days[i]);
+        return `<button type="button" data-pick-day="${i}" aria-pressed="false"${i === from ? " disabled" : ""} class="${isPast(p, i) ? "past" : ""}${dateIn(p, i) === today() ? " now" : ""}" aria-label="${dayName(p, i, SHORT_DAY)}${i === from ? ", the day you're copying" : full ? `, has ${name}` : ""}">${p.start ? toDate(dateIn(p, i)).getDate() : weekday(i, "narrow")}${full ? "<i></i>" : ""}</button>`;
+      };
+      openSheet({
+        title: `Copy ${name}`, submit: "Copy", cancel: "Cancel",
+        body: `<p><b>${esc(key === "sessions" ? source.map((w) => w.name).join(", ") : plural((source.items ?? source.tasks).length, key === "meals" ? "meal" : "task"))}</b> from ${dayName(p, from, LONG_DAY)}. Only the ${name} ${key === "sessions" ? "is" : "are"} copied. Everything else on those days stays.</p>
+          <div class="pick-days p-${{ sessions: "training", meals: "nutrition", tasks: "tasks" }[key]}" role="group" aria-label="Days to copy to">
+            <div class="pick-week" aria-hidden="true"><span></span>${Array.from({ length: 7 }, (_, d) => `<span>${weekday(d, "short")}</span>`).join("")}</div>
+            ${Array.from({ length: p.weeks }, (_, w) => `<div class="pick-week" data-pick-week="${w}"><span>Week ${w + 1}${p.start ? `<small>${shortDate(dateIn(p, w * 7))}</small>` : ""}</span>${Array.from({ length: 7 }, (_, d) => cellOf(w * 7 + d)).join("")}</div>`).join("")}</div>
+          <p class="hint"><i class="has-dot"></i> already has ${key === "sessions" ? "a workout" : name}</p>
+          <div><div class="segments" role="group" aria-label="What to do with ${name} already there"><button type="button" data-mode="add" aria-pressed="true">Add to</button><button type="button" data-mode="replace" aria-pressed="false">Replace</button></div><p class="hint" data-says role="status"></p></div>`,
+        setup: (form) => {
+          const say = () => {
+            const full = [...chosen].filter((i) => has(p.days[i])).length;
+            form.querySelector("[data-says]").textContent = `${chosen.size ? `${plural(chosen.size, "day")} picked. ` : "Pick one or more days. "}${replace ? `Replaces the ${name} there${full ? `, on ${plural(full, "day")}` : ""}.` : joins}`;
+          };
+          form.addEventListener("click", (e) => {
+            const cell = e.target.closest("[data-pick-day]");
+            const mode = e.target.closest("[data-mode]");
+            if (cell) {
+              const i = Number(cell.dataset.pickDay);
+              if (!chosen.delete(i)) chosen.add(i);
+              cell.setAttribute("aria-pressed", chosen.has(i));
+              form.querySelector("footer .error").textContent = "";
+            }
+            if (mode) {
+              replace = mode.dataset.mode === "replace";
+              pressOnly(mode.parentElement, mode);
+            }
+            if (cell || mode) say();
+          });
+          say();
+          // render() may have redrawn the button that opened this
+          form.closest("dialog").addEventListener("close", () => $("dayEditor")?.querySelector(`[data-do="copy-${key}"]`)?.focus({ preventScroll: true }));
+          requestAnimationFrame(() => {
+            const box = form.querySelector(".pick-days");
+            const week = form.querySelector(`[data-pick-week="${Math.floor(from / 7)}"]`);
+            box.scrollTop = week.offsetTop - box.firstElementChild.offsetHeight - 6;
+          });
+        },
+        onSubmit: () => {
+          if (!chosen.size) return "Pick at least one day.";
+          const ok = commit((next) => chosen.forEach((i) => {
+            const day = next.days[i] ?? emptyDay();
+            day[key] = !replace && has(day) ? join(day[key], clone(source)) : clone(source);
+            if (key === "sessions") day.rest = false;
+            next.days[i] = day;
+          }), `${title} copied to ${chosen.size === 1 ? dayName(p, [...chosen][0], SHORT_DAY) : plural(chosen.size, "day")}`);
+          if (!ok) return FULL;
+        }
+      });
+    }
 
     /* ----- Program details ----- */
 
@@ -2588,6 +3037,36 @@
       else if (i === openDay) closeEditor();
       else guard(() => showDay(i));
     });
+
+    // Resting on a day, or reaching it with the keyboard, shows its whole plan.
+    const peek = document.createElement("div");
+    peek.className = "day-peek";
+    peek.popover = "manual";
+    peek.setAttribute("aria-hidden", "true");
+    $("planner").append(peek);
+    let peekTimer;
+    const hidePeek = () => { clearTimeout(peekTimer); if (peek.matches(":popover-open")) peek.hidePopover(); };
+    const showPeek = (cell) => {
+      const day = cell.isConnected && !dragging && program().days[cell.dataset.i];
+      if (isBlank(day) || Number(cell.dataset.i) === openDay) return;
+      const also = [day.meals && ["eat", "nutrition", mealsLine(day.meals.items)], day.tasks && ["tasks", "tasks", day.tasks.tasks.map((x) => x.text).join(", ")]].filter(Boolean);
+      peek.innerHTML = `${day.rest ? "<p><b>Rest day</b></p>" : ""}${day.sessions.length === 1 ? `<h4>${esc(day.sessions[0].name)}</h4>` : ""}${planHtml(day.sessions)}${also.map(([symbol, pillar, said]) => `<p class="line p-${pillar}">${icon(symbol)}<span>${esc(said)}</span></p>`).join("")}`;
+      peek.showPopover();
+      const box = cell.getBoundingClientRect();
+      const fits = box.bottom + 6 + peek.offsetHeight <= innerHeight - 8;
+      peek.style.left = `${Math.max(8, Math.min(box.left, innerWidth - peek.offsetWidth - 8))}px`;
+      peek.style.top = `${fits ? box.bottom + 6 : Math.max(8, box.top - 6 - peek.offsetHeight)}px`;
+    };
+    weeksBox.addEventListener("pointerover", (e) => {
+      const cell = e.target.closest(".day");
+      if (e.pointerType === "touch" || cell?.contains(e.relatedTarget)) return;
+      hidePeek();
+      if (cell) peekTimer = setTimeout(showPeek, 350, cell);
+    });
+    weeksBox.addEventListener("pointerleave", hidePeek);
+    weeksBox.addEventListener("focusin", (e) => { hidePeek(); if (e.target.matches(".day-main:focus-visible")) peekTimer = setTimeout(showPeek, 350, e.target.closest(".day")); });
+    weeksBox.addEventListener("focusout", hidePeek);
+    ["pointerdown", "keydown", "dragstart", "scroll"].forEach((type) => document.addEventListener(type, hidePeek, true));
 
     $("brush").addEventListener("click", (e) => { if (e.target.closest("button")) setBrush(null); });
     document.addEventListener("keydown", (e) => {
