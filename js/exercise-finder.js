@@ -3,7 +3,7 @@
   "use strict";
 
   const { getExercise } = RIUP.api;
-  const { make, findExercises, makeImage, makeThumb, makeDetails } = RIUP.exercises;
+  const { make, findExercises, listFields, makeImage, makeThumb, makeDetails } = RIUP.exercises;
   const { getFavoriteExercises, toggleFavoriteExercise } = RIUP.data;
 
   // The parts of the page we work with
@@ -20,8 +20,9 @@
 
   /* ----- Searching ----- */
 
-  const search = async () => {
-    const term = input.value.trim();
+  const DEFAULT_SEARCH = "squat"; // shown when the page opens
+
+  const search = async (term, onRaw) => {
     results.replaceChildren(); // clear the old results
 
     if (!term) {
@@ -32,16 +33,20 @@
 
     message.textContent = "Searching...";
     button.disabled = true;
-    const answer = await findExercises(term); // never throws: a failure comes back as a message
+    const answer = await findExercises(term, onRaw); // never throws: a failure comes back as a message
     button.disabled = false;
     message.textContent = answer.message;
-    results.append(...answer.exercises.map(makeRow));
+
+    const exercises = listFields(answer.exercises);
+
+    // Rows and favorites know an exercise by its wgerId, because a saved favorite has an id of its own.
+    results.append(...exercises.map((exercise) => makeRow({ ...exercise, wgerId: exercise.id })));
     showStars();
   };
 
   form.addEventListener("submit", (event) => {
     event.preventDefault(); // don't reload the page
-    search();
+    search(input.value.trim());
   });
 
   /* ----- Rows ----- */
@@ -76,7 +81,7 @@
 
   /* ----- Details ----- */
 
-  // Search results already hold their details. A saved favorite doesn't, so it needs a second request.
+  // Rows don't hold a description, so the details need a second request.
   const showDetails = async (exercise) => {
     const box = make("div", "finder-details"); // a new box each time, so a late answer can't end up under another exercise
     detailName.textContent = exercise.name;
@@ -86,7 +91,7 @@
     dialog.showModal();
     detailBody.scrollTop = 0;
     try {
-      const full = exercise.description === undefined ? await getExercise(exercise.wgerId) : exercise;
+      const full = await getExercise(exercise.wgerId);
       box.replaceChildren(make("span", "info-tag", full.category), ...makeDetails(full));
     } catch (error) {
       console.error("Loading exercise details failed:", error);
@@ -112,4 +117,5 @@
 
   drawFavorites();
   window.addEventListener("storage", drawFavorites); // a favorite changed in another tab
+  search(DEFAULT_SEARCH);
 })();

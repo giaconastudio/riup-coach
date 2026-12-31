@@ -3098,6 +3098,7 @@
       const saved = new Set(getExercises().map((x) => x.wgerId));
       $("libMessage").textContent = database.message;
       $("sideList").replaceChildren(...database.exercises.map((x) => exerciseRow(`wger-${x.wgerId}`, { ...x, saved: saved.has(x.wgerId) })), ...(database.exercises.length ? [makeCredit()] : []));
+      if (database.failed) $("sideList").innerHTML = '<div class="no-match"><div class="actions"><button class="btn quiet" type="button" data-retry>Try again</button></div></div>';
     }
     // Looks up what is in the search box. The same text isn't looked up again, unless it failed.
     const searchDatabase = async () => {
@@ -3239,6 +3240,7 @@
     $("sideList").addEventListener("click", (e) => {
       if (e.target.closest("[data-create]")) return tools.edit(tab, null, { name: $("libSearch").value.trim().slice(0, 40), tags: picked[tab] });
       if (e.target.closest("[data-clear]")) { picked[tab] = []; changeList(); return $("libSearch").focus({ preventScroll: true }); }
+      if (e.target.closest("[data-retry]")) { searchDatabase(); return $("libSearch").focus({ preventScroll: true }); } // the button is gone while searching
       const el = e.target.closest(".tpl");
       if (!el) return;
       const { id } = el.dataset;
