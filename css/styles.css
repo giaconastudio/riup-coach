@@ -1017,10 +1017,10 @@ button.cal-day:hover { border-color: var(--text); }
 .invite-expired, .invite-canceled { color: var(--muted); }
 .invite-pending svg { color: var(--muted); }
 
-.toast { position: fixed; inset: auto; left: 50%; bottom: calc(18px + var(--safe-bottom)); transform: translateX(-50%); margin: 0; max-width: calc(100vw - 32px); padding: var(--space-8) var(--space-8) var(--space-8) var(--space-16); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--popup); color: var(--text); box-shadow: 0 10px 30px var(--shadow); }
-.toast:popover-open { display: flex; align-items: center; gap: var(--space-16); }
+.toast { position: fixed; inset: auto; left: 50%; bottom: calc(18px + var(--safe-bottom)); transform: translateX(-50%); margin: 0; width: max-content; max-width: calc(100vw - 32px); padding: var(--space-8) var(--space-8) var(--space-8) var(--space-16); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--popup); color: var(--text); box-shadow: 0 10px 30px var(--shadow); }
+.toast:popover-open { display: flex; align-items: center; gap: var(--space-8); }
 .toast span { padding-block: var(--space-8); }
-.toast button { flex: none; min-height: 40px; padding: 0 var(--space-16); border: 1px solid var(--line-strong); border-radius: 7px; background: none; color: var(--accent-text); font-weight: var(--weight-strong); }
+.toast button:not(.icon-btn) { flex: none; min-height: 40px; padding: 0 var(--space-16); border: 1px solid var(--line-strong); border-radius: 7px; background: none; color: var(--accent-text); font-weight: var(--weight-strong); }
 .placing .toast { bottom: calc(84px + var(--safe-bottom)); }
 
 /* ---------- Smaller screens ---------- */

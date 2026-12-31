@@ -340,29 +340,40 @@
 
   /* ================= Shared interface ================= */
 
+  // A message at the bottom. With undo it stays until you close it or do something else, otherwise for 4 seconds.
   let toastBox, toastTimer, toastFrom;
+  const hideToast = () => { if (toastBox.matches(":popover-open")) toastBox.hidePopover(); };
   function toast(message, undo) {
     if (!toastBox) {
       toastBox = document.createElement("div");
       toastBox.className = "toast";
       toastBox.popover = "manual"; // top layer, so it also shows over an open dialog
       toastBox.setAttribute("role", "status");
-      toastBox.addEventListener("focusin", (e) => { clearTimeout(toastTimer); toastFrom = e.relatedTarget ?? toastFrom; }); // stays while the keyboard is on Undo
-      toastBox.addEventListener("focusout", () => { toastTimer = setTimeout(() => toastBox.hidePopover(), 4000); });
+      toastBox.addEventListener("focusin", (e) => { if (!toastBox.contains(e.relatedTarget)) toastFrom = e.relatedTarget; });
       document.body.append(toastBox);
+      // Something else: using another control, typing or dragging. Scrolling, Tab and a click on an empty spot don't count.
+      const elsewhere = (e) => {
+        if (toastBox.contains(e.target) || (e.type === "click" && !e.target.closest("a, button, input, select, textarea, summary, label, [role=option]"))) return;
+        hideToast();
+      };
+      ["click", "input", "dragstart"].forEach((type) => document.addEventListener(type, elsewhere, true)); // true: before the click shows a new message
     }
-    const hide = () => { if (toastBox.matches(":popover-open")) toastBox.hidePopover(); };
     clearTimeout(toastTimer);
-    hide();
+    hideToast();
     toastBox.showPopover();
-    toastBox.innerHTML = `<span>${esc(message)}</span>${undo ? '<button type="button">Undo</button>' : ""}`;
-    toastBox.querySelector("button")?.addEventListener("click", () => {
+    toastBox.onkeydown = null;
+    toastBox.innerHTML = `<span>${esc(message)}</span>${undo ? `<button type="button">Undo</button><button class="icon-btn" type="button" aria-label="Close message">${icon("close")}</button>` : ""}`;
+    if (!undo) { toastTimer = setTimeout(hideToast, 4000); return; }
+    const [undoButton, closeButton] = toastBox.querySelectorAll("button");
+    const leave = (action) => {
       const inToast = toastBox.contains(document.activeElement);
-      hide();
-      undo();
+      hideToast();
+      action?.();
       if (inToast) (toastFrom?.isConnected ? toastFrom : $("main")).focus({ preventScroll: true });
-    });
-    toastTimer = setTimeout(hide, undo ? 8000 : 4000);
+    };
+    undoButton.addEventListener("click", () => leave(undo));
+    closeButton.addEventListener("click", () => leave());
+    toastBox.onkeydown = (e) => { if (e.key === "Escape") { e.stopPropagation(); leave(); } };
   }
 
   const STATUS = { "on-track": ["On track", "M3 11l5 5L17 4"], "at-risk": ["At risk", "M10 3v8M10 16.500v.1"] };
