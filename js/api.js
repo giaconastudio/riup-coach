@@ -43,20 +43,17 @@
 
   // Exercises whose name matches the text. total can be more than the number of exercises returned.
   // The same search is only sent once per session: answers are kept, and a search that is still running is shared.
-  // onRaw(data), optional: gets wger's answer exactly as it came in. Such a search is always sent, as kept answers aren't raw.
   const running = new Map();
-  const searchExercises = async (text, onRaw) => {
+  const searchExercises = async (text) => {
     const term = text.trim().toLowerCase();
-    if (onRaw) return askWger(term, onRaw);
     const kept = RIUP.data.getKeptSearch(term);
     if (kept) return kept;
     if (!running.has(term)) running.set(term, askWger(term).finally(() => running.delete(term)));
     return running.get(term);
   };
-  const askWger = async (term, onRaw) => {
+  const askWger = async (term) => {
     const query = new URLSearchParams({ name__search: term, language__code: "en", limit: MOST });
     const data = await getJson(`${WGER}/exerciseinfo/?${query}`);
-    onRaw?.(data);
     const answer = { total: data.count, exercises: data.results.map(asExercise) };
     RIUP.data.keepSearch(term, answer);
     return answer;

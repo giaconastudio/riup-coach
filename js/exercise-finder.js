@@ -22,7 +22,7 @@
 
   const DEFAULT_SEARCH = "squat"; // shown when the page opens
 
-  const search = async (term, onRaw) => {
+  const search = async (term) => {
     results.replaceChildren(); // clear the old results
 
     if (!term) {
@@ -33,7 +33,7 @@
 
     message.textContent = "Searching...";
     button.disabled = true;
-    const answer = await findExercises(term, onRaw); // never throws: a failure comes back as a message
+    const answer = await findExercises(term); // never throws: a failure comes back as a message
     button.disabled = false;
     message.textContent = answer.message;
 

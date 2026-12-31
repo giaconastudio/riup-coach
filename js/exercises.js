@@ -12,12 +12,11 @@
   };
 
   // Searches the database. Always answers with { exercises, message, failed }, also when something goes wrong.
-  // onRaw: see searchExercises in js/api.js.
   const NOTHING_TYPED = "Type an exercise to search.";
-  const findExercises = async (term, onRaw) => {
+  const findExercises = async (term) => {
     if (!term) return { exercises: [], message: NOTHING_TYPED };
     try {
-      const { total, exercises } = await RIUP.api.searchExercises(term, onRaw); // wait for the answer
+      const { total, exercises } = await RIUP.api.searchExercises(term); // wait for the answer
       if (!exercises.length) return { exercises, message: `No exercises found for ${term}.` };
       const many = total > exercises.length ? `Showing the first ${exercises.length} of ${total} exercises` : `${total} ${total === 1 ? "exercise" : "exercises"}`;
       return { exercises, message: `${many} for ${term}.` };
