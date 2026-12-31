@@ -1,14 +1,19 @@
-/* RIUP Coach. One script for every page; <body data-page> picks which one runs.
-   Everything is saved in localStorage under "riup." keys. */
+/* The coach app. One script for every page; <body data-page> picks which one runs.
+   It draws and handles clicks. Data comes from js/data.js, calls to other services from js/api.js. */
 (() => {
   "use strict";
+
+  const { clone, newId, find, sameName, sameEmail, toKey, toDate, today, addDays, daysBetween, mondayOf, monday, SLOTS, DAY_TAGS, readReps, exercisesOf, isBlank, fitDays, checkables, planText, dayOne, fullEnd, endOf } = RIUP.utils;
+  const {
+    getCoach, getClients, getClient, saveClient, setArchived, deleteClient, getPrograms, getProgramOn, saveProgram, savePrograms, getTemplates, saveTemplate, deleteTemplate,
+    TAG_GROUPS, getTags, getLibrary, saveLibrary, getFavorites, toggleFavorite, getUse, countUse, getCheckIn, getMood, getNote, getWeight, getLoggedLoad, ateOtherwise, getKeptScore, keepScores,
+    getMessages, addMessage, getReadAt, markRead, getInvites, getInviteHistory, addInvite, resendInvite, cancelInvite, restoreInvite, resetAll, onSaveError
+  } = RIUP.data;
 
   /* ================= Helpers ================= */
 
   const $ = (id) => document.getElementById(id);
   const esc = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const clone = (value) => (value == null ? null : JSON.parse(JSON.stringify(value)));
-  const newId = () => `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   const firstName = (client) => client.name.split(" ")[0];
   // Only clients with a photo get a picture. Without one, nothing takes its place.
   const avatar = (client) => (client.photo ? `<img class="avatar" src="${esc(client.photo)}" alt="">` : "");
@@ -16,14 +21,6 @@
   document.addEventListener("error", (e) => { if (e.target.matches?.("img.avatar")) e.target.remove(); }, true);
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-  // Days are local "YYYY-MM-DD" strings, so they roll over at the user's midnight.
-  const toKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const toDate = (key) => { const [y, m, d] = key.split("-").map(Number); return new Date(y, m - 1, d); };
-  const today = () => toKey(new Date());
-  const addDays = (key, n) => { const d = toDate(key); d.setDate(d.getDate() + n); return toKey(d); };
-  const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
-  const mondayOf = (key) => addDays(key, -((toDate(key).getDay() + 6) % 7));
-  const monday = () => mondayOf(today());
   const fmt = (key, options) => toDate(key).toLocaleDateString("en-US", options);
   const shortDate = (key) => fmt(key, { month: "short", day: "numeric" });
   const dayDate = (key) => fmt(key, { weekday: "short", month: "short", day: "numeric" });
@@ -35,15 +32,6 @@
     const days = daysBetween(toKey(new Date(time)), today());
     if (days === 0) return `${Math.floor(minutes / 60)} h ago`;
     return days === 1 ? "Yesterday" : `${days} days ago`;
-  };
-
-  // A repeatable 0 to 1 number for a piece of text, so sample history looks the same on every visit.
-  const rand = (text) => {
-    let n = 2166136261;
-    for (const c of text) n = Math.imul(n ^ c.charCodeAt(0), 16777619);
-    n = Math.imul(n ^ (n >>> 15), 2246822507);
-    n = Math.imul(n ^ (n >>> 13), 3266489909);
-    return ((n ^ (n >>> 16)) >>> 0) / 2 ** 32;
   };
 
   const PATHS = {
@@ -67,9 +55,8 @@
   };
   const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
 
-  /* ================= Sample library ================= */
+  /* ================= Units ================= */
 
-  const SLOTS = [["breakfast", "Breakfast"], ["lunch", "Lunch"], ["snack", "Snack"], ["dinner", "Dinner"]];
   const MACROS = [["protein", "Protein"], ["carbs", "Carbs"], ["fat", "Fat"]];
 
   // A session, like a library workout, is { id, name, exercises, groups }. exercises is one list in order. Each one
@@ -87,16 +74,6 @@
     ["body", "Bodyweight", "", 0, 0, false, ""]
   ];
   const isMeasured = (unit) => !["reps", "range"].includes(unit); // time or distance
-  // "8-10", "45 sec" and "400 m" typed as plain reps are understood as what they are.
-  const readReps = (value) => {
-    const said = String(value).trim();
-    const range = said.match(/^(\d+)\s*(?:-|\u2013|to)\s*(\d+)$/i);
-    if (range) return { reps: `${range[1]}-${range[2]}`, unit: "range" };
-    const measured = said.match(/^(\d+(?:\.\d+)?)\s*(s|secs?|seconds?|mins?|minutes?|mi|miles?|m|meters?)$/i);
-    if (!measured) return { reps: said, unit: "reps" };
-    const word = measured[2].toLowerCase();
-    return { reps: measured[1], unit: word[0] === "s" ? "sec" : word.startsWith("min") ? "min" : word.startsWith("mi") ? "mi" : "m" };
-  };
   // Rest is kept in seconds. "90", "90 sec", "2 min" and "1:30" all work. Blank is null, a mistake is NaN.
   const readRest = (value) => {
     const said = value.trim().toLowerCase();
@@ -108,212 +85,10 @@
   };
   const restText = (seconds) => (seconds >= 120 && seconds % 30 === 0 ? `${seconds / 60} min` : `${seconds} sec`);
 
-  // Workouts saved before blocks, groups and units existed are read as one main block, with weights in lb.
-  const asExercise = (x) => (x.unit ? x : { id: x.id, exercise: x.exercise, sets: x.sets, ...readReps(x.reps), load: x.weight ?? null, loadUnit: "lb", rest: null, note: "", block: "main", group: null });
-  const asWorkout = (w) => ({ ...w, exercises: w.exercises.map(asExercise), groups: w.groups ?? [] });
-
-  // Samples that show off supersets, circuits, RPE, warm-ups and cool-downs. x: the exercises, to change in place.
-  const DRESS = {
-    "w-upper-push": (w, x) => {
-      Object.assign(x[0], { load: 8, loadUnit: "rpe", rest: 120, note: "3 sec lowering, pause at bottom" });
-      Object.assign(x[1], { load: 7, loadUnit: "rpe", rest: 90 });
-      Object.assign(x[2], { loadUnit: "body" });
-      Object.assign(x[3], { reps: "12-15", unit: "range", load: 9, loadUnit: "rpe" });
-    },
-    "w-upper-pull": (w, x) => {
-      x[0].rest = 90;
-      w.groups = [{ id: "g1", type: "superset", rounds: null, rest: 60 }];
-      x[2].group = x[3].group = "g1";
-    },
-    "w-intervals": (w, x) => {
-      x[0].block = "warmup";
-      x[1].rest = 90;
-      x[2].block = "cooldown";
-    },
-    "w-kettlebell": (w, x) => {
-      w.groups = [{ id: "g1", type: "circuit", rounds: 5, rest: 60 }];
-      x.forEach((e) => { e.group = "g1"; });
-    },
-    "w-heavy-lower": (w, x) => {
-      const extra = (id, exercise, sets, reps, block, note = "") => ({ ...asExercise({ id: `${w.id}-${id}`, exercise, sets, reps }), block, note });
-      Object.assign(x[0], { load: 85, loadUnit: "pct", rest: 180, note: "Brace before every rep" });
-      Object.assign(x[1], { load: 2, loadUnit: "rir", rest: 120 });
-      w.exercises = [extra("w1", "Easy bike", 1, "5 min", "warmup"), extra("w2", "Hip opener", 2, 8, "warmup", "Slow, each side"), ...x, extra("c1", "Couch stretch", 2, "60 sec", "cooldown")];
-    }
-  };
-  const PLAIN = {}; // the same samples as they first shipped, to recognize ones a coach never edited
-
-  // [exercise, sets, reps, weight in lb or null]
-  const workout = (id, name, tags, rows) => {
-    const made = asWorkout({ id, name, tags, exercises: rows.map(([exercise, sets, reps, weight], i) => ({ id: `${id}-${i}`, exercise, sets, reps, weight })) });
-    if (DRESS[id]) {
-      PLAIN[id] = JSON.stringify(made.exercises);
-      DRESS[id](made, made.exercises);
-    }
-    return made;
-  };
-  // One [food, protein, carbs, fat] row each for breakfast, lunch, snack and dinner
-  const DAY_TAGS = SLOTS.map(([, label]) => label);
-  const mealPlan = (id, name, tags, rows) => ({ id, name, tags: [...DAY_TAGS, ...tags], items: rows.map(([food, protein, carbs, fat], i) => ({ id: `${id}:${SLOTS[i][0]}`, label: SLOTS[i][1], food, protein, carbs, fat })) });
-  const oneMeal = (id, name, tags, [food, protein, carbs, fat]) => ({ id, name, tags, items: [{ id: `${id}:0`, label: tags[0], food, protein, carbs, fat }] });
-  const taskList = (id, name, tags, rows) => ({ id, name, tags, tasks: rows.map((text, i) => ({ id: `${id}-${i}`, text })) });
-
-  const SEED_LIBRARY = {
-    workouts: [
-      workout("w-lower-a", "Lower Body A", ["Strength", "Lower"], [["Back squat", 4, 6, 155], ["Romanian deadlift", 3, 8, 135], ["Walking lunge", 3, 12, 25], ["Plank", 3, "45 sec", null]]),
-      workout("w-lower-b", "Lower Body B", ["Strength", "Lower"], [["Deadlift", 4, 5, 205], ["Leg press", 3, 10, 230], ["Hamstring curl", 3, 12, 70], ["Calf raise", 3, 15, 90]]),
-      workout("w-upper-push", "Upper Push", ["Strength", "Upper"], [["Bench press", 4, 8, 95], ["Dumbbell shoulder press", 3, 10, 30], ["Incline push-up", 3, 12, null], ["Triceps pushdown", 3, 12, 40]]),
-      workout("w-upper-pull", "Upper Pull", ["Hypertrophy", "Upper"], [["Lat pulldown", 4, 10, 100], ["Seated row", 3, 10, 90], ["Face pull", 3, 15, 30], ["Biceps curl", 3, 12, 20]]),
-      workout("w-full-a", "Full Body A", ["Strength", "Full body"], [["Goblet squat", 3, 10, 40], ["Push-up", 3, 8, null], ["One-arm row", 3, 10, 35]]),
-      workout("w-full-b", "Full Body B", ["Strength", "Full body"], [["Trap bar deadlift", 3, 8, 135], ["Overhead press", 3, 8, 55], ["Split squat", 3, 10, 20]]),
-      workout("w-easy-run", "Easy Run", ["Cardio", "Lower"], [["Easy pace run", 1, "25 min", null], ["Walk to cool down", 1, "5 min", null]]),
-      workout("w-intervals", "Run Intervals", ["Cardio", "Lower"], [["Warm-up jog", 1, "8 min", null], ["Fast run, walk back", 6, "400 m", null], ["Cool-down walk", 1, "5 min", null]])
-    ],
-    meals: [
-      mealPlan("m-training", "Training meals", ["High protein"], [["Oats, whey, banana", 38, 72, 11], ["Chicken burrito bowl", 48, 78, 18], ["Greek yogurt and berries", 20, 24, 4], ["Salmon, rice, broccoli", 44, 62, 21]]),
-      mealPlan("m-lean", "Lean meals", ["High protein"], [["Egg white omelet, toast", 34, 28, 9], ["Turkey salad wrap", 40, 38, 14], ["Cottage cheese, apple", 22, 26, 4], ["Chicken stir-fry", 46, 48, 14]]),
-      mealPlan("m-runner", "Runner meals", [], [["Bagel, peanut butter, honey", 18, 78, 16], ["Tuna pasta salad", 38, 74, 14], ["Banana and pretzels", 5, 52, 2], ["Lean beef, potatoes, greens", 42, 64, 18]])
-    ],
-    tasks: [
-      taskList("t-basics", "Daily basics", ["Habits"], ["Walk 8,000 steps", "Drink 3 liters of water", "In bed by 10:30 pm"]),
-      taskList("t-recovery", "Recovery", ["Recovery"], ["20 minute easy walk", "15 minutes of mobility"]),
-      taskList("t-start", "Fresh start", ["Habits"], ["Walk 5,000 steps", "Eat protein at breakfast"])
-    ]
-  };
-
-  // More samples, enough to try search, filters and sorting on a full library.
-  const MORE_LIBRARY = {
-    workouts: [
-      workout("w-heavy-lower", "Heavy Squat Day", ["Strength", "Lower"], [["Back squat", 5, 3, 185], ["Front squat", 3, 5, 115], ["Hip thrust", 3, 8, 185], ["Back extension", 3, 12, null]]),
-      workout("w-heavy-press", "Heavy Press Day", ["Strength", "Upper"], [["Overhead press", 5, 5, 75], ["Close-grip bench press", 4, 6, 95], ["Pull-up", 4, 5, null], ["Farmer carry", 3, "40 m", 50]]),
-      workout("w-chest-tri", "Chest and Triceps", ["Hypertrophy", "Upper"], [["Incline dumbbell press", 4, 10, 40], ["Cable fly", 3, 15, 25], ["Dip", 3, 10, null], ["Overhead triceps extension", 3, 12, 35]]),
-      workout("w-back-bi", "Back and Biceps", ["Hypertrophy", "Upper"], [["Chest-supported row", 4, 10, 45], ["Straight-arm pulldown", 3, 15, 40], ["Hammer curl", 3, 12, 25], ["Cable curl", 3, 15, 30]]),
-      workout("w-shoulders", "Shoulder Builder", ["Hypertrophy", "Upper"], [["Arnold press", 4, 10, 30], ["Lateral raise", 4, 15, 12], ["Rear delt fly", 3, 15, 12], ["Shrug", 3, 12, 60]]),
-      workout("w-glutes", "Glute Focus", ["Hypertrophy", "Lower"], [["Hip thrust", 4, 10, 155], ["Bulgarian split squat", 3, 10, 25], ["Cable kickback", 3, 15, 20], ["Banded side walk", 3, 20, null]]),
-      workout("w-dumbbell-full", "Dumbbell Only", ["Hypertrophy", "Full body"], [["Dumbbell squat", 3, 12, 40], ["Dumbbell floor press", 3, 12, 35], ["Dumbbell row", 3, 12, 40], ["Dead bug", 3, 10, null]]),
-      workout("w-kettlebell", "Kettlebell Circuit", ["Cardio", "Full body"], [["Kettlebell swing", 5, 15, 35], ["Goblet squat", 5, 10, 35], ["Mountain climber", 5, "30 sec", null]]),
-      workout("w-bike", "Bike Intervals", ["Cardio", "Lower"], [["Easy spin", 1, "8 min", null], ["Hard bike sprint", 8, "30 sec", null], ["Easy spin to cool down", 1, "6 min", null]]),
-      workout("w-row-erg", "Rowing Steady State", ["Cardio", "Full body"], [["Row at easy pace", 3, "8 min", null], ["Plank", 3, "40 sec", null]]),
-      workout("w-hips", "Hip and Ankle Reset", ["Mobility", "Lower"], [["90/90 hip switch", 2, 10, null], ["Couch stretch", 2, "60 sec", null], ["Ankle rock", 2, 12, null]]),
-      workout("w-tspine", "Shoulder Mobility", ["Mobility", "Upper"], [["Thoracic rotation", 2, 10, null], ["Wall slide", 2, 12, null], ["Band pull-apart", 3, 15, null]]),
-      workout("w-flow", "Morning Flow", ["Mobility", "Full body"], [["Cat-cow", 2, 10, null], ["World's greatest stretch", 2, 6, null], ["Downward dog to lunge", 2, 8, null]])
-    ],
-    meals: [
-      oneMeal("m-oats", "Protein Overnight Oats", ["Breakfast", "High protein"], ["Oats, whey, chia, blueberries", 36, 58, 12]),
-      oneMeal("m-eggs", "Egg and Avocado Toast", ["Breakfast"], ["Two eggs, avocado, sourdough", 21, 34, 22]),
-      oneMeal("m-smoothie", "Green Smoothie", ["Breakfast"], ["Spinach, banana, mango, almond milk", 6, 48, 5]),
-      oneMeal("m-chicken-bowl", "Chicken Rice Bowl", ["Lunch", "High protein"], ["Chicken breast, jasmine rice, peppers", 46, 62, 12]),
-      oneMeal("m-lentil", "Lentil Soup and Bread", ["Lunch"], ["Lentil soup, whole grain bread", 22, 60, 9]),
-      oneMeal("m-tuna", "Tuna and White Bean Salad", ["Lunch", "High protein"], ["Tuna, white beans, arugula, olive oil", 39, 32, 15]),
-      oneMeal("m-steak", "Steak and Sweet Potato", ["Dinner", "High protein"], ["Sirloin, sweet potato, asparagus", 45, 46, 19]),
-      oneMeal("m-tofu", "Tofu Noodle Stir-fry", ["Dinner"], ["Tofu, rice noodles, bok choy, peanut sauce", 27, 64, 20]),
-      oneMeal("m-shrimp", "Shrimp Tacos", ["Dinner", "High protein"], ["Shrimp, corn tortillas, slaw, lime crema", 36, 44, 14]),
-      oneMeal("m-yogurt", "Yogurt and Granola", ["Snack"], ["Greek yogurt, granola, honey", 18, 36, 7]),
-      oneMeal("m-shake", "Post-workout Shake", ["Snack", "High protein"], ["Whey, milk, banana", 34, 40, 6]),
-      oneMeal("m-hummus", "Hummus and Veggies", ["Snack"], ["Hummus, carrots, cucumber, pita", 9, 32, 12])
-    ],
-    tasks: [
-      taskList("t-steps", "10K Steps", ["Habits"], ["Walk 10,000 steps"]),
-      taskList("t-water", "Hydration", ["Habits"], ["Drink a glass of water on waking", "Refill the bottle at lunch", "Drink 3 liters in total"]),
-      taskList("t-food", "Food Log", ["Habits"], ["Log every meal", "Take a photo of dinner"]),
-      taskList("t-sleep", "Better Sleep", ["Recovery", "Habits"], ["No caffeine after 2 pm", "Screens off 30 minutes before bed", "Sleep 8 hours"]),
-      taskList("t-foam", "Foam Roll", ["Recovery"], ["Foam roll quads and glutes, 5 minutes", "Foam roll upper back, 5 minutes"]),
-      taskList("t-breath", "Breathing Reset", ["Recovery"], ["Box breathing, 5 minutes", "Write down one good thing from today"]),
-      taskList("t-weigh", "Morning Weigh-in", ["Check-in"], ["Weigh in before breakfast"]),
-      taskList("t-photos", "Progress Photos", ["Check-in"], ["Take front, side and back photos", "Measure waist and hips"]),
-      taskList("t-review", "Weekly Review", ["Check-in"], ["Rate energy, sleep and stress from 1 to 10", "Send your coach one win and one struggle"])
-    ]
-  };
-  // How often and how many days ago each sample was used, until a coach's own use is recorded.
-  const SAMPLE_USE = {
-    "w-lower-a": [24, 1], "w-upper-push": [22, 2], "w-upper-pull": [19, 3], "w-lower-b": [17, 4], "w-full-a": [15, 6], "w-full-b": [12, 7], "w-easy-run": [14, 0], "w-intervals": [8, 5], "w-glutes": [6, 2], "w-kettlebell": [5, 9], "w-flow": [9, 1], "w-chest-tri": [3, 14],
-    "m-training": [26, 1], "m-lean": [31, 0], "m-runner": [11, 5], "m-oats": [9, 2], "m-chicken-bowl": [7, 1], "m-shake": [12, 3], "m-steak": [4, 8],
-    "t-basics": [34, 0], "t-recovery": [18, 2], "t-start": [6, 12], "t-weigh": [13, 1], "t-sleep": [7, 4], "t-review": [10, 3]
-  };
-
-  const find = (list, id) => list.find((item) => item.id === id) ?? null;
-
-  // A day on a program holds copies of its templates, so later library edits never rewrite a client's plan.
-  const buildDay = (library, day) => ({
-    rest: day.workout === "rest",
-    sessions: day.workout === "rest" ? [] : [clone(find(library.workouts, day.workout))],
-    meals: clone(find(library.meals, day.meals)),
-    tasks: clone(find(library.tasks, day.tasks))
-  });
-
-  // Starter programs repeat a weekly pattern, Monday to Sunday: [workout, meals, tasks]
-  const REST = ["rest", "m-lean", "t-recovery"];
-  const starter = (id, name, weeks, pattern) => {
-    const week = pattern.map(([w, m, t]) => buildDay(SEED_LIBRARY, { workout: w, meals: m, tasks: t }));
-    return { id, name, weeks, days: fitDays(week, weeks) };
-  };
-  // Repeats a block of days to fill the requested number of weeks.
-  function fitDays(days, weeks) {
-    return Array.from({ length: weeks * 7 }, (_, i) => clone(days[i % days.length]));
-  }
-  const lift = (id) => [id, "m-training", "t-basics"];
-  const lean = (id) => [id, "m-lean", "t-basics"];
-  const run = (id) => [id, "m-runner", "t-basics"];
-  const SEED_STARTERS = [
-    starter("p-strength", "Strength Base", 8, [lift("w-upper-push"), lift("w-lower-a"), REST, lift("w-upper-pull"), lift("w-lower-b"), REST, REST]),
-    starter("p-lean", "Lean Out", 12, [lean("w-full-a"), REST, lean("w-full-b"), REST, lean("w-full-a"), run("w-easy-run"), REST]),
-    starter("p-muscle", "Muscle Builder", 12, [lift("w-upper-push"), lift("w-lower-a"), lift("w-upper-pull"), REST, lift("w-upper-push"), lift("w-lower-b"), REST]),
-    starter("p-5k", "First 5K", 8, [REST, run("w-intervals"), REST, run("w-easy-run"), REST, run("w-easy-run"), REST]),
-    starter("p-back", "Back on Track", 4, [["rest", "m-lean", "t-start"], ["w-full-a", "m-lean", "t-start"], ["rest", "m-lean", "t-start"], ["w-full-b", "m-lean", "t-start"], ["rest", "m-lean", "t-start"], ["w-full-a", "m-lean", "t-start"], ["rest", "m-lean", "t-start"]])
-  ];
-
-  // Maya's earlier program, so there is some history to look at. Not a template.
-  const FOUNDATIONS = starter("p-foundations", "Foundations", 4, [lift("w-full-a"), REST, lift("w-full-b"), REST, lift("w-full-a"), REST, REST]);
-
-  /* ================= Sample clients ================= */
-
-  // past: completion % for the previous six days. share: how much of today is done before anyone checks anything.
-  // photo: optional, the address of a profile picture; leave it empty to show just the name.
-  // seen: hours since they last checked something off. weak: the pillar this client misses most. weights: one per week, latest last. chat: [from, hours ago, text].
-  const CLIENTS = [
-    { id: "maya-torres", name: "Maya Torres", photo: "", seen: 1, their: "her", email: "maya@example.com", program: "p-strength", week: 3, before: FOUNDATIONS, mood: "fired-up", past: [92, 100, 85, 90, 100, 88], share: 0.8, weak: "tasks",
-      weights: [148.2, 147.9, 148.4, 148.8, 149.1, 149, 149.6, 150.1],
-      chat: [["coach", 78, "New block starts Monday. Heavier squats, fewer reps."], ["client", 76, "Yes! I've been waiting for this."], ["client", 30, "155 moved so well today."], ["coach", 28, "Saw it. We go to 160 next week."]] },
-    { id: "devon-brooks", name: "Devon Brooks", photo: "", seen: 5, email: "devon@example.com", program: "p-back", week: 2, mood: "low", past: [60, 45, 30, 50, 20, 35], share: 0.25, weak: "training",
-      weights: [212.4, 212.8, 213.1, 212.6, 213.5, 214, 214.2, 214.6],
-      chat: [["client", 170, "First workout done. Sore already."], ["coach", 168, "That's normal. Walk tomorrow, it helps."], ["coach", 52, "How did the week go?"], ["client", 20, "Work has been brutal and I missed both workouts. Not sure how to get back into it."]] },
-    { id: "priya-nair", name: "Priya Nair", photo: "", seen: 2, email: "priya@example.com", program: "p-lean", week: 5, mood: "good", past: [80, 75, 90, 70, 85, 80], share: 0.6, weak: "nutrition",
-      weights: [161.8, 161, 160.2, 159.9, 158.8, 158.1, 157.6, 156.9],
-      chat: [["coach", 98, "Protein was a little low this week. Try the cottage cheese snack."], ["client", 96, "Will do. The apple with it is so good."], ["client", 3, "Down another pound! Can I swap the wrap at lunch for leftovers?"]] },
-    { id: "marcus-hill", name: "Marcus Hill", photo: "", seen: 4, email: "marcus@example.com", program: "p-muscle", week: 9, mood: "okay", past: [70, 82, 64, 75, 90, 72], share: 0.55, weak: "tasks",
-      weights: [184.5, 185.1, 185.4, 186, 186.2, 186.9, 187.3, 187.8],
-      chat: [["coach", 122, "How's the shoulder after bench?"], ["client", 75, "Shoulder feels fine again."], ["coach", 74, "Good. Keep the warm-up sets slow."]] },
-    { id: "elena-rossi", name: "Elena Rossi", photo: "", seen: 1, email: "elena@example.com", program: "p-5k", week: 6, mood: "good", past: [100, 95, 88, 100, 92, 100], share: 1, weak: "nutrition",
-      weights: [134.2, 134, 133.6, 133.9, 133.4, 133.1, 133.2, 132.8],
-      chat: [["coach", 100, "Tomorrow is the long one. Slow enough to talk."], ["client", 50, "Ran 25 minutes without stopping!"], ["coach", 49, "That's a huge milestone. Proud of you."]] },
-    { id: "sam-whitaker", name: "Sam Whitaker", photo: "", seen: 9, email: "sam@example.com", program: "p-lean", week: 2, mood: "rough", past: [55, 62, 40, 48, 30, 25], share: 0.1, weak: "nutrition",
-      weights: [198.6, 198.9, 198.2, 198.8, 199.4, 199.1, 199.8, 200.3],
-      chat: [["coach", 190, "Welcome to the new block. Start easy."], ["client", 188, "Thanks coach, I'll try."], ["coach", 70, "Haven't heard from you in a few days. Everything OK?"]] },
-    { id: "jordan-blake", name: "Jordan Blake", photo: "", seen: 3, email: "jordan@example.com", program: "p-strength", week: 8, mood: "fired-up", past: [88, 94, 80, 100, 90, 86], share: 0.7, weak: "tasks",
-      weights: [176, 176.4, 176.3, 177, 177.2, 177.6, 177.5, 178.1],
-      chat: [["client", 54, "Deadlift felt light. What's after this block?"], ["coach", 53, "Something fun. I'll send it this week."], ["coach", 26, "Last week of this block. Finish strong."]] },
-    { id: "nina-alvarez", name: "Nina Alvarez", photo: "", seen: 2, email: "nina@example.com", program: "p-5k", week: 1, mood: "good", past: [70, 78, 85, 74, 80, 88], share: 0.5, weak: "tasks",
-      weights: [142.6, 142.9, 142.3, 142, 142.1, 141.8, 141.5, 141.4],
-      chat: [["coach", 56, "Welcome to RIUP! Your first run is Tuesday."], ["client", 55, "Nervous but ready."], ["client", 6, "First intervals done. My calves are toast, is that normal?"]] }
-  ];
-  // Sample notes for past days, matched to how the day went: [score at least, notes]
-  const NOTES = [
-    [80, ["Felt strong today.", "Everything clicked. Slept 8 hours.", "Good energy all day.", ""]],
-    [50, ["Busy day but got most of it in.", "Ran out of time for the rest.", "Legs were heavy. Still showed up.", ""]],
-    [0, ["Long day at work. Couldn't make it happen.", "Slept badly and skipped most of it.", "Traveling, ate whatever was around.", ""]]
-  ];
-  // Clients a coach deleted are gone for every page. Archived ones keep their data but leave the lists.
-  const SAMPLE_INFO = CLIENTS.map(({ name, email }) => ({ name, email, goal: "" }));
-  const allClients = () => {
-    const [gone, info] = [load(KEYS.deleted, []), load(KEYS.info, {})];
-    CLIENTS.forEach((c, i) => Object.assign(c, SAMPLE_INFO[i], info[c.id])); // what a coach changed under "Edit client info"
-    return CLIENTS.filter((c) => !gone.includes(c.id));
-  };
-  const isArchived = (client) => load(KEYS.archived, []).includes(client.id);
-  const activeClients = () => { const away = load(KEYS.archived, []); return allClients().filter((c) => !away.includes(c.id)); };
+  const isArchived = (client) => !!getClient(client.id)?.archivedAt;
+  const activeClients = () => getClients().filter((c) => !c.archivedAt);
   // For a menu or list: active clients, plus an archived one while it is open.
-  const listedClients = (open) => allClients().filter((c) => c === open || !isArchived(c));
-  const findClient = (id) => find(allClients(), id);
+  const listedClients = (open) => getClients().filter((c) => c === open || !isArchived(c));
 
   const MOODS = [
     { id: "rough", label: "Rough", mouth: "M10 23q6-7 12 0" },
@@ -324,152 +99,29 @@
   ];
   const face = (mood) => `<svg class="face" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3C8 3 3 9 3 16s6 13 13 13 13-6 13-13S24 3 14 4"/><path d="M12 12v1.500M20 12v1.500"/><path d="${mood.mouth}"/></svg>`;
 
-  /* ================= Storage ================= */
-
-  const KEYS = { programs: "riup.programs", info: "riup.clientInfo", library: "riup.library", starters: "riup.starters", log: "riup.log", moods: "riup.moods", messages: "riup.messages", invites: "riup.invites", history: "riup.inviteHistory", read: "riup.read", frozen: "riup.scores", archived: "riup.archived", deleted: "riup.deleted", favorites: "riup.favorites", use: "riup.use", tags: "riup.tags", past: "riup.pastPrograms" };
-
-  const load = (key, fallback) => {
-    try {
-      return JSON.parse(localStorage.getItem(key)) ?? fallback;
-    } catch {
-      return fallback;
-    }
-  };
-  const save = (key, value) => {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-      return true;
-    } catch {
-      toast("Couldn't save. This browser's storage is full or blocked.");
-      return false;
-    }
-  };
-  const saveIn = (key, id, value) => save(key, { ...load(key, {}), [id]: value });
-  const dayKey = (clientId, date = today()) => `${date}|${clientId}`;
-
-  // Meals used to be four fixed slots; turn any saved ones into a list that can be reordered.
-  const asMealList = (plan) => (!plan || plan.items ? plan : {
-    id: plan.id, name: plan.name,
-    items: SLOTS.filter(([slot]) => plan[slot]?.food || plan[slot]?.protein || plan[slot]?.carbs || plan[slot]?.fat)
-      .map(([slot, label]) => ({ id: `${plan.id}:${slot}`, label, ...plan[slot] }))
-  });
-  // Days used to hold a single workout.
-  const asDay = (d) => d && { rest: !!d.rest, sessions: d.sessions ?? (d.workout ? [asWorkout(d.workout)] : []), meals: asMealList(d.meals) ?? null, tasks: d.tasks ?? null };
-  const updateDays = (program) => ({ ...program, days: program.days.map(asDay) });
-
-  const ALL_SAMPLES = Object.fromEntries(Object.keys(SEED_LIBRARY).map((kind) => [kind, [...SEED_LIBRARY[kind], ...MORE_LIBRARY[kind]]]));
-  // Items saved before tags existed get them from their sample or, for meals, from what they contain.
-  const withTags = (kind, item) => (item.tags ? item : { ...item, tags: find(ALL_SAMPLES[kind], item.id)?.tags ?? (kind === "meals" ? DAY_TAGS.filter((label) => item.items.some((m) => m.label === label)) : []) });
-  // Tags a coach made, kept per tab: { workouts: ["Travel"], ... }. An item only ever shows tags that still exist.
-  const customTags = (kind) => load(KEYS.tags, {})[kind] ?? [];
-  const tagGroups = (kind) => [...find(KINDS, kind).filters, customTags(kind)];
+  const tagGroups = (kind) => [...find(KINDS, kind).filters, getTags(kind)];
   const tagsOf = (kind) => tagGroups(kind).flat();
   const cleanTag = (text) => text.trim().replace(/\s+/g, " ");
-  const getLibrary = () => {
-    const saved = load(KEYS.library, null);
-    if (!saved) return { version: 3, ...clone(ALL_SAMPLES) };
-    // A library saved before the extra samples were added gets them once; after that, deleted ones stay deleted.
-    const items = (kind) => [...saved[kind], ...(saved.version ? [] : clone(MORE_LIBRARY[kind]))];
-    const tagged = (kind, list) => {
-      const known = tagsOf(kind);
-      return list.map((t) => withTags(kind, t)).map((t) => ({ ...t, tags: t.tags.filter((tag) => known.includes(tag)) }));
-    };
-    // Samples that gained supersets, circuits and the rest are swapped in once, unless the coach had edited them.
-    const dressed = (t) => (!(saved.version >= 3) && PLAIN[t.id] === JSON.stringify(t.exercises) ? { ...clone(find(ALL_SAMPLES.workouts, t.id)), name: t.name, tags: t.tags } : t);
-    return { version: 3, workouts: tagged("workouts", items("workouts").map(asWorkout).map(dressed)), meals: tagged("meals", items("meals").map(asMealList)), tasks: tagged("tasks", items("tasks")) };
-  };
-  const getFavorites = () => load(KEYS.favorites, []);
-  // [times used, when it was last used]
-  const getUse = () => ({ ...Object.fromEntries(Object.entries(SAMPLE_USE).map(([id, [times, days]]) => [id, [times, Date.now() - (days + .2) * 864e5]])), ...load(KEYS.use, {}) });
-  const countUse = (id) => saveIn(KEYS.use, id, [(getUse()[id]?.[0] ?? 0) + 1, Date.now()]);
-  // Program templates: the built-in ones, unless a coach edited or deleted them, then the coach's own.
-  // Sample clients are always built from SEED_STARTERS, so editing a template never touches them.
-  const getStarters = () => {
-    const saved = load(KEYS.starters, []);
-    return [...SEED_STARTERS.map((t) => find(saved, t.id) ?? t), ...saved.filter((t) => !find(SEED_STARTERS, t.id))].filter((t) => !t.deleted).map(updateDays);
-  };
-  const putTemplate = (template) => {
-    const saved = load(KEYS.starters, []);
-    const i = saved.findIndex((t) => t.id === template.id);
-    if (i < 0) saved.push(template);
-    else saved[i] = template;
-    return save(KEYS.starters, saved);
-  };
-  const dropTemplate = (id) => (find(SEED_STARTERS, id) ? putTemplate({ id, deleted: true }) : save(KEYS.starters, load(KEYS.starters, []).filter((t) => t.id !== id)));
-  const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-  const templateNameTaken = (name) => getStarters().some((t) => sameName(t.name, name));
+  const templateNameTaken = (name) => getTemplates().some((t) => sameName(t.name, name));
 
-  // Weeks run Monday to Sunday. A program that begins mid-week keeps its real first day in "first".
-  const dayOne = (p) => p.first ?? p.start;
-  const fullEnd = (p) => addDays(p.start, p.weeks * 7 - 1);
-  // A program that made way for another one keeps all its days, and the last one that counts in "end".
-  const endOf = (p) => (p.end && p.end < fullEnd(p) ? p.end : fullEnd(p));
   const weeksIn = (p) => (p.start ? Math.floor(daysBetween(p.start, endOf(p)) / 7) + 1 : p.weeks);
   const statusOf = (p) => (dayOne(p) > today() ? "Upcoming" : endOf(p) < today() ? "Past" : "Current");
 
-  // Every program a client has had or will have, by start date. They never overlap.
-  const getPrograms = (client) => {
-    const saved = load(KEYS.programs, {})[client.id];
-    if (Array.isArray(saved)) return saved.map(updateDays);
-    // Until a coach edits it, a sample client's program is placed relative to today so the demo never goes stale.
-    const { name, weeks, days } = find(SEED_STARTERS, client.program);
-    const start = addDays(monday(), -7 * (client.week - 1));
-    const sample = client.before && { id: "before", name: client.before.name, weeks: client.before.weeks, start: addDays(start, -56), days: clone(client.before.days) };
-    if (!saved) return [sample, { id: "now", name, weeks, start, days: clone(days) }].filter(Boolean);
-    // Before there was a list, a client had one program, with the ones it replaced kept apart.
-    const old = (load(KEYS.past, {})[client.id] ?? []).map(({ until, ...p }, i) => ({ ...p, id: `old-${i}`, end: addDays(until, -1) }));
-    const now = { ...saved, id: "now" };
-    if (old.length && now.since > dayOne(now)) now.first = now.since;
-    if (!old.length && sample && endOf(sample) < dayOne(now)) old.push(sample);
-    return [...old, now].map(updateDays);
-  };
-  const savePrograms = (client, list) => saveIn(KEYS.programs, client.id, [...list].sort((a, b) => (dayOne(a) < dayOne(b) ? -1 : 1)));
-  const programOn = (client, date) => getPrograms(client).find((p) => dayOne(p) <= date && endOf(p) >= date);
   // The one that is running. Between programs that is the last one that ran.
   const getProgram = (client) => {
-    const list = getPrograms(client);
+    const list = getPrograms(client.id);
     return list.find((p) => statusOf(p) === "Current") ?? list.findLast((p) => statusOf(p) === "Past") ?? list[0];
   };
-  const comingUp = (client) => getPrograms(client).find((p) => statusOf(p) === "Upcoming");
+  const comingUp = (client) => getPrograms(client.id).find((p) => statusOf(p) === "Upcoming");
   // The one a coach is working on: the running one, or else the next.
   const programToEdit = (client) => { const p = getProgram(client); return statusOf(p) === "Past" ? comingUp(client) ?? p : p; };
 
-  // Marks check-offs that came from sample data rather than from someone clicking.
-  const SAMPLE = "sample";
-  const saveProgram = (client, next) => {
-    // Record what was already done on any day this edit touches, so changing a plan can't change the past.
-    const list = getPrograms(client);
-    const before = find(list, next.id);
-    const log = load(KEYS.log, {});
-    const pin = (date) => { log[dayKey(client.id, date)] ??= [...getChecks(client, date), SAMPLE]; };
-    pin(today());
-    if (before.start === next.start) {
-      const past = Math.min(daysBetween(before.start, today()), before.days.length);
-      for (let i = 0; i < past; i++) if (JSON.stringify(before.days[i]) !== JSON.stringify(next.days[i])) pin(addDays(before.start, i));
-    }
-    return save(KEYS.log, log) && savePrograms(client, list.map((p) => (p.id === next.id ? next : p)));
-  };
-
-  const setArchived = (client, away) => save(KEYS.archived, [...load(KEYS.archived, []).filter((id) => id !== client.id), ...(away ? [client.id] : [])]);
-  // Removes the client and everything saved about them.
-  const deleteClient = (client) => {
-    if (!save(KEYS.deleted, [...load(KEYS.deleted, []), client.id])) return false;
-    setArchived(client, false);
-    [KEYS.programs, KEYS.info, KEYS.messages, KEYS.read, KEYS.log, KEYS.moods, KEYS.frozen, KEYS.past].forEach((key) => {
-      const data = load(key, null);
-      if (data) save(key, Object.fromEntries(Object.entries(data).filter(([id]) => id !== client.id && !id.endsWith(`|${client.id}`))));
-    });
-    return true;
-  };
-
-  const getMood = (client) => find(MOODS, load(KEYS.moods, {})[dayKey(client.id)] ?? client.mood) ?? MOODS[2];
-  const getMessages = (client) => load(KEYS.messages, {})[client.id]
-    ?? client.chat.map(([from, hours, text]) => ({ from, text, at: Date.now() - hours * 36e5 }));
+  // score: how a past day went
+  const moodOn = (client, date = today(), score) => find(MOODS, getMood(client.id, date, score)) ?? MOODS[2];
 
   // A conversation is waiting when the client spoke last, and unread until the coach opens it.
-  const waitingOn = (client) => { const last = getMessages(client).at(-1); return last?.from === "client" ? last : null; };
-  const isUnread = (client) => { const last = waitingOn(client); return !!last && last.at > (load(KEYS.read, {})[client.id] ?? 0); };
-  const sendMessage = (client, text) => saveIn(KEYS.messages, client.id, [...getMessages(client), { from: "coach", text, at: Date.now() }]);
+  const waitingOn = (client) => { const last = getMessages(client.id).at(-1); return last?.from === "client" ? last : null; };
+  const isUnread = (client) => { const last = waitingOn(client); return !!last && last.at > getReadAt(client.id); };
 
   /* ================= Plan maths ================= */
 
@@ -508,7 +160,6 @@
     }).filter((block) => block.entries.length);
   };
   const hasBlocks = (blocks) => blocks.some((b) => b.id !== "main");
-  const exercisesOf = (day) => (day?.sessions ?? []).flatMap((w) => w.exercises);
   // Sessions written out to read, not edit: in the library, on hover over a day and on a client's profile.
   const planHtml = (sessions) => sessions.map((w) => {
     const blocks = layoutOf(w);
@@ -517,44 +168,17 @@
   }).join("");
   const sessionsName = (sessions) => (sessions.length > 1 ? `${sessions.length} sessions` : sessions[0]?.name);
 
-  const isBlank = (day) => !day || !(day.rest || day.sessions.length || day.meals || day.tasks);
-
-  const dayOn = (client, date) => {
-    const program = programOn(client, date);
-    return program?.days[daysBetween(program.start, date)] ?? null;
-  };
 
   // The ids a client can check off, grouped by pillar.
-  const idsBy = (day) => ({
-    training: exercisesOf(day).map((x) => `x:${x.id}`),
-    nutrition: (day?.meals?.items ?? []).map((m) => `m:${m.id}`),
-    tasks: (day?.tasks?.tasks ?? []).map((t) => `t:${t.id}`)
-  });
+  const idsBy = (day) => Object.fromEntries(Object.entries(checkables(day)).map(([pillar, items]) => [pillar, items.map(([mark, r]) => `${mark}:${r.id}`)]));
   const idsOf = (day) => Object.values(idsBy(day)).flat();
 
-  // Sample check-offs. Today fills in the order a day happens; past days land on the client's sample score.
-  const sampleChecks = (client, date, day) => {
-    const ids = idsOf(day);
-    const back = daysBetween(date, today());
-    if (back < 0) return [];
-    if (back === 0) {
-      const rank = (id) => id.endsWith(":breakfast") ? 0 : id.endsWith(":lunch") ? 2 : id.startsWith("x:") ? 3 : id.endsWith(":snack") ? 5 : id.endsWith(":dinner") ? 6 : id.endsWith("-0") ? 1 : 4;
-      return [...ids].sort((a, b) => rank(a) - rank(b)).slice(0, Math.round(ids.length * client.share));
-    }
-    const seed = `${client.id}|${date}`;
-    const share = back <= 6 ? client.past[6 - back] / 100 : client.past[back % 6] / 100 + (rand(seed) - 0.5) * 0.2;
-    const weak = idsBy(day)[client.weak];
-    const order = (id) => rand(`${seed}|${id}`) + (weak.includes(id) ? 0.4 : 0);
-    return [...ids].sort((a, b) => order(a) - order(b)).slice(0, Math.round(ids.length * Math.min(Math.max(share, 0), 1)));
-  };
-  function getChecks(client, date = today(), day = dayOn(client, date)) {
-    return load(KEYS.log, {})[dayKey(client.id, date)] ?? sampleChecks(client, date, day);
-  }
+  const getChecks = (client, date, day) => getCheckIn(client.id, date, day).done;
 
   const percentOf = (ids, checks) => ids.length ? Math.round((ids.filter((id) => checks.includes(id)).length / ids.length) * 100) : null;
 
   // Percent done per pillar plus overall, or null when there is nothing to score.
-  const scoreDay = (client, date, program = programOn(client, date)) => {
+  const scoreDay = (client, date, program = getProgramOn(client.id, date)) => {
     const day = program && date <= endOf(program) ? program.days[daysBetween(program.start, date)] : null;
     if (isBlank(day) || (program.since && date < program.since)) return null; // the program didn't exist yet on that date
     const checks = getChecks(client, date, day);
@@ -564,17 +188,14 @@
 
   // Seven values, oldest first, ending today. A null is a day with nothing planned.
   const lastWeek = (client) => {
-    const frozen = load(KEYS.frozen, {});
     return Array.from({ length: 7 }, (_, i) => {
       const date = addDays(today(), i - 6);
-      return scoreDay(client, date)?.overall ?? frozen[dayKey(client.id, date)] ?? (i < 6 && !load(KEYS.programs, {})[client.id] ? client.past[i] : null);
+      return scoreDay(client, date)?.overall ?? getKeptScore(client.id, date);
     });
   };
   // Keeps the recent trend when a program is moved.
   const freezeWeek = (client) => {
-    const frozen = load(KEYS.frozen, {});
-    lastWeek(client).slice(0, 6).forEach((v, i) => { if (v !== null) frozen[dayKey(client.id, addDays(today(), i - 6))] = v; });
-    save(KEYS.frozen, frozen);
+    keepScores(client.id, Object.fromEntries(lastWeek(client).slice(0, 6).map((v, i) => [addDays(today(), i - 6), v]).filter(([, v]) => v !== null)));
   };
   const average = (values) => {
     const real = values.filter((v) => v !== null && v !== undefined);
@@ -587,40 +208,21 @@
   const firstResult = (p) => (p.since > dayOne(p) ? p.since : dayOne(p));
   const checkIns = (client) => {
     const list = [];
-    getPrograms(client).reverse().forEach((program) => {
+    getPrograms(client.id).reverse().forEach((program) => {
       for (let date = endOf(program) < today() ? endOf(program) : today(); date >= firstResult(program); date = addDays(date, -1)) {
         const score = scoreDay(client, date, program);
         if (!score) continue;
         const i = daysBetween(program.start, date);
-        list.push({ date, program, score, day: program.days[i], week: Math.floor(i / 7) + 1, mood: moodOn(client, date, score), weight: weightOn(client, date), note: noteOn(client, date, score) });
+        list.push({ date, program, score, day: program.days[i], week: Math.floor(i / 7) + 1, mood: moodOn(client, date, score), weight: getWeight(client.id, date), note: getNote(client.id, date, score) });
       }
     });
     return list; // newest first
   };
 
-  const moodOn = (client, date, score) => (date === today() ? getMood(client) : find(MOODS, load(KEYS.moods, {})[dayKey(client.id, date)])
-    ?? find(MOODS, score.overall >= 90 ? "fired-up" : score.overall >= 75 ? "good" : score.overall >= 55 ? "okay" : score.overall >= 35 ? "low" : "rough"));
-  const noteOn = (client, date, score) => {
-    if (date === today() || rand(`${client.id}|${date}|writes`) > 0.25) return ""; // most days come without one
-    const notes = NOTES.find(([least]) => score.overall >= least)[1];
-    return notes[Math.floor(rand(`${client.id}|${date}|note`) * notes.length)];
-  };
-
-  // Sample weigh-ins: the weekly numbers, counted back from today, with small daily swings in between.
-  const weightOn = (client, date) => {
-    const back = daysBetween(date, today());
-    if (back < 0 || back > client.week * 7 + 56) return null;
-    const last = client.weights.length - 1;
-    const weekly = (k) => (k <= last ? client.weights[last - k] : client.weights[0] - ((client.weights[last] - client.weights[0]) / last) * 0.4 * (k - last) + (rand(`${client.id}|${k}|weight`) - 0.5) * 0.8);
-    const k = Math.floor(back / 7);
-    const part = (back % 7) / 7;
-    const swing = part ? (rand(`${client.id}|${back}|swing`) - 0.5) * 0.7 : 0;
-    return Math.round((weekly(k) * (1 - part) + weekly(k + 1) * part + swing) * 10) / 10;
-  };
   // Oldest first, from a date or from the first one there is.
   const weighIns = (client, from = "") => {
     const list = [];
-    for (let date = today(), value = weightOn(client, date); value !== null && date >= from; date = addDays(date, -1), value = weightOn(client, date)) list.unshift({ date, value });
+    for (let date = today(), value = getWeight(client.id, date); value !== null && date >= from; date = addDays(date, -1), value = getWeight(client.id, date)) list.unshift({ date, value });
     return list;
   };
 
@@ -640,11 +242,11 @@
   ].filter(Boolean);
 
   // The last sign of life: a check-off or a message.
-  const lastCheckIn = (client) => Math.max(Date.now() - client.seen * 36e5, getMessages(client).findLast((m) => m.from === "client")?.at ?? 0);
+  const lastCheckIn = (client) => Math.max(client.lastSeenAt, getMessages(client.id).findLast((m) => m.from === "client")?.at ?? 0);
   // The next workout that isn't finished yet, also when it is in the next program: [name, when, sessions]
   const nextUp = (client) => {
     const done = scoreDay(client, today())?.training === 100;
-    for (const p of getPrograms(client)) {
+    for (const p of getPrograms(client.id)) {
       const i = p.days.findIndex((d, n) => {
         const date = addDays(p.start, n);
         return d?.sessions.length && date <= endOf(p) && (date > today() || (date === today() && !done));
@@ -666,9 +268,9 @@
   };
   // Whether a new program fits: { error }, or { ends } when a running or planned one would have to end early for it.
   const fitProgram = (client, weeks, from) => {
-    const list = getPrograms(client);
+    const list = getPrograms(client.id);
     const until = addDays(mondayOf(from), weeks * 7 - 1);
-    const now = programOn(client, today());
+    const now = getProgramOn(client.id, today());
     if (now && from <= today()) return { error: `${now.name} is running today. Pick tomorrow or later, so today's check-ins stay with it.` };
     const later = list.find((p) => dayOne(p) >= from && dayOne(p) <= until);
     if (later) return { error: `That overlaps ${later.name}, ${rangeOf(later)}. Pick another start date or length.` };
@@ -683,8 +285,8 @@
   // Adds a copy of a program to a client's list, next to the ones already there. Returns its id, or null if it couldn't be saved.
   const addProgram = (client, program, from) => {
     const { ends } = fitProgram(client, program.weeks, from);
-    const added = { id: newId(), name: program.name, ...onCalendar(program, from), since: today() };
-    return savePrograms(client, [...getPrograms(client).map((p) => (p.id === ends?.id ? endBefore(p, from) : p)), added]) ? added.id : null;
+    const added = { id: newId(), templateId: program.templateId ?? null, name: program.name, ...onCalendar(program, from), since: today() };
+    return savePrograms(client.id, [...getPrograms(client.id).map((p) => (p.id === ends?.id ? endBefore(p, from) : p)), added]) ? added.id : null;
   };
   // Checks the dates in a form, asks before another program has to end early, then runs go. go returns a problem, or nothing.
   const askToFit = (client, name, weeks, input, go) => {
@@ -807,7 +409,7 @@
     const send = () => {
       const box = $("messageText");
       const text = box.value.trim();
-      if (text && !sendMessage(getClient(), text)) return;
+      if (text && !addMessage(getClient().id, "coach", text)) return;
       if (text) { box.value = ""; sent(); showUnread(); }
       $("messageText").focus();
     };
@@ -905,8 +507,7 @@
             const wrong = personError(target);
             if (wrong) return wrong;
             const { name, email } = readPerson();
-            if (!saveIn(KEYS.info, target.id, { name, email, goal: $("personGoal").value.trim() })) return "Couldn't save. This browser's storage is full or blocked.";
-            allClients(); // puts the new details on the client
+            if (!saveClient({ id: target.id, name, email, goal: $("personGoal").value.trim() })) return "Couldn't save. This browser's storage is full or blocked.";
             edited();
             queueMicrotask(refocus); // once the form has closed
             toast("Client info saved");
@@ -915,17 +516,17 @@
       }
       if (act === "archive") {
         const away = !isArchived(target);
-        if (!setArchived(target, away)) return;
+        if (!setArchived(target.id, away)) return;
         archived(false);
         refocus();
         showUnread();
-        return toast(`${target.name} ${away ? "archived" : "restored"}`, () => { setArchived(target, !away); archived(true); showUnread(); });
+        return toast(`${target.name} ${away ? "archived" : "restored"}`, () => { setArchived(target.id, !away); archived(true); showUnread(); });
       }
       openSheet({
         title: `Delete ${target.name}?`, submit: "Delete", small: true, danger: "red",
         body: `<p>This removes ${target.their ?? "their"} program, history and messages. This can't be undone.</p>`,
         onSubmit: () => {
-          if (!deleteClient(target)) return "Couldn't delete. This browser's storage is full or blocked.";
+          if (!deleteClient(target.id)) return "Couldn't delete. This browser's storage is full or blocked.";
           deleted(target);
         }
       });
@@ -955,7 +556,7 @@
 
     document.querySelectorAll("[data-reset]").forEach((button) => button.addEventListener("click", () => leaveGuard(() => {
       if (!confirm("Reset everything? This clears programs, templates, check-offs, messages and invites saved in this browser.")) return;
-      Object.keys(localStorage).filter((key) => key.startsWith("riup.")).forEach((key) => localStorage.removeItem(key));
+      resetAll();
       location.href = location.pathname;
     })));
     document.addEventListener("click", (e) => {
@@ -983,13 +584,6 @@
 
   /* ----- Invites, shared by the Invite page, Add client and Assign ----- */
 
-  const SAMPLE_INVITES = [
-    { name: "Theo Grant", email: "theo@example.com", program: "Strength Base", sentAt: Date.now() - 2 * 864e5 },
-    { name: "Alicia Moreno", email: "alicia@example.com", program: "First 5K", sentAt: Date.now() - 5 * 864e5 }
-  ];
-  const getInvites = () => load(KEYS.invites, SAMPLE_INVITES);
-  const addInvite = (person) => save(KEYS.invites, [person, ...getInvites()]);
-  const sameEmail = (a, b) => a.toLowerCase() === b.toLowerCase();
   const validEmail = (value) =>
     /^[a-z0-9_%+'-]+(\.[a-z0-9_%+'-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(value);
   // self: the client whose own email it is, when editing one.
@@ -997,7 +591,7 @@
     if (!value) return "Enter an email address.";
     if (!validEmail(value)) return "Enter a full email address, like name@example.com.";
     if (getInvites().some((i) => sameEmail(i.email, value))) return "That email already has a pending invite.";
-    const known = allClients().find((c) => c !== self && sameEmail(c.email, value));
+    const known = getClients().find((c) => c !== self && sameEmail(c.email, value));
     if (known) return isArchived(known) ? "That email belongs to an archived client. Restore them from the Archived filter on the dashboard." : "That email belongs to a client you already coach.";
     return "";
   };
@@ -1018,7 +612,7 @@
     let filter = "all";
 
     const row = ({ client, week, avg, percent, status }) => {
-      const mood = getMood(client);
+      const mood = moodOn(client);
       const link = `href="client.html?id=${client.id}"`;
       return `<li class="client-row ${isArchived(client) ? "archived" : status}">
         <div class="who">${avatar(client)}<div><a class="row-open" ${link}>${esc(client.name)}</a><small>${esc(programText(client))}</small></div></div>
@@ -1041,7 +635,7 @@
       const query = $("rosterSearch").value.trim();
       const archived = filter === "archived";
       $("rosterTitle").textContent = archived ? "Archived clients" : "Active clients";
-      const pool = archived ? allClients().filter(isArchived).map(summarize) : all;
+      const pool = archived ? getClients().filter(isArchived).map(summarize) : all;
       const shown = pool.filter((r) => (filter === "all" || archived || r.status === filter) && r.client.name.toLowerCase().includes(query.toLowerCase()));
       const group = { all: "", "on-track": " in On track", "at-risk": " in At risk", archived: " in Archived" }[filter];
       $("roster").innerHTML = shown.map(row).join("") || `<li class="none-row">${query ? `No client matches "${esc(query)}"${group}.` : archived ? "No archived clients. Archive someone from the menu in their profile." : "No clients in this group right now."}</li>`;
@@ -1062,8 +656,8 @@
     $("roster").addEventListener("click", (e) => {
       const restore = e.target.closest("[data-restore]");
       if (!restore) return;
-      const client = findClient(restore.dataset.restore);
-      if (client && !setArchived(client, false)) return;
+      const client = getClient(restore.dataset.restore);
+      if (client && !setArchived(client.id, false)) return;
       render();
       showUnread();
       if (client) toast(`${client.name} restored`);
@@ -1077,7 +671,7 @@
 
   function initDashboard() {
     const hour = new Date().getHours();
-    $("greeting").textContent = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}, Coach Sam`;
+    $("greeting").textContent = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}, ${getCoach().name}`;
 
     const redrawn = (all) => {
       // Say which day the numbers cover, and when they were last worked out.
@@ -1098,7 +692,7 @@
 
     $("addClient").addEventListener("click", () => openSheet({
       title: "Add client", submit: "Send invite", small: true,
-      body: `${personHtml}<div class="field"><label for="personProgram">Starting program (optional)</label><select id="personProgram"><option value="">Decide later</option>${getStarters().map((t) => `<option value="${esc(t.name)}">${esc(t.name)} (${plural(t.weeks, "week")})</option>`).join("")}</select></div>${NOT_SENT}`,
+      body: `${personHtml}<div class="field"><label for="personProgram">Starting program (optional)</label><select id="personProgram"><option value="">Decide later</option>${getTemplates().map((t) => `<option value="${esc(t.name)}">${esc(t.name)} (${plural(t.weeks, "week")})</option>`).join("")}</select></div>${NOT_SENT}`,
       onSubmit: () => {
         const wrong = personError();
         if (wrong) return wrong;
@@ -1111,30 +705,9 @@
 
   /* ================= Client profile ================= */
 
-  // Sample weights for lifts that are prescribed by effort (RPE and the like), where the client picks the weight.
-  const SAMPLE_WEIGHTS = { "bench press": 105, "incline bench press": 85, "back squat": 155, "front squat": 115, deadlift: 205, "romanian deadlift": 135, "trap bar deadlift": 155, "overhead press": 60, "dumbbell shoulder press": 30, "lat pulldown": 100, "seated row": 90, "leg press": 230, "hip thrust": 155, "triceps pushdown": 40 };
-  // The weight a client logged for an exercise they checked off: { load, loadUnit }, or null when none belongs to it.
-  // Sample clients start a program a little under the plan and add weight as the weeks go by.
-  const loggedWeight = (client, date, week, x) => {
-    const own = ["lb", "kg"].includes(x.loadUnit);
-    const plan = own ? x.load : x.loadUnit === "body" ? null : SAMPLE_WEIGHTS[x.exercise.trim().toLowerCase()];
-    if (!plan) return null;
-    const loadUnit = own ? x.loadUnit : "lb";
-    const checks = load(KEYS.log, {})[dayKey(client.id, date)];
-    if (plan <= 20 || (own && checks && !checks.includes(SAMPLE))) return { load: plan, loadUnit };
-    const step = loadUnit === "kg" ? 2.5 : 5;
-    const pace = 0.5 + rand(`${client.id}|${x.exercise}|pace`) * 0.5;
-    const offDay = rand(`${client.id}|${date}|${x.exercise}|off`) < 0.12 ? step : 0;
-    const most = Math.floor((plan * 1.2) / step) * step;
-    return { load: Math.max(step, Math.min(plan - (plan >= 100 ? 2 : 1) * step + Math.round(pace * (week - 1)) * step, most) - offDay), loadUnit };
-  };
-
   // copyButton(pillar): an extra button beside each title
   const resultsHtml = (client, day, date, week, score, copyButton = () => "") => {
     const checks = getChecks(client, date, day);
-    const sampled = checks.includes(SAMPLE) || !load(KEYS.log, {})[dayKey(client.id, date)];
-    // Sample clients sometimes eat a little differently than prescribed.
-    const varies = (id, odds) => sampled && rand(`${client.id}|${date}|${id}|actual`) < odds;
     const line = (id, title, asked, got, missed, tag = "", note = "", same = got === asked) => {
       const done = checks.includes(id);
       const changed = done && !same;
@@ -1144,7 +717,7 @@
       training: day.sessions.flatMap((w) => {
         const blocks = layoutOf(w);
         const did = ({ x, tag }, group) => {
-          const used = loggedWeight(client, date, week, x);
+          const used = getLoggedLoad(client.id, date, week, x);
           // A weight logged for "RPE 8" is the answer to it, not a change of plan.
           return line(`x:${x.id}`, x.exercise, exerciseText(x, group), exerciseText({ ...x, ...used }, group), "Missed", tag, x.note, !used || used.loadUnit !== x.loadUnit || used.load === x.load);
         };
@@ -1152,7 +725,7 @@
         return [day.sessions.length > 1 && title(w.name, "of-session"), ...blocks.flatMap((b) => [hasBlocks(blocks) && title(b.label, "of-block"),
           ...b.entries.flatMap((e) => (e.group ? [title(groupText(e.group), "of-group"), ...e.items.map((i) => did(i, e.group))] : did(e)))])].filter(Boolean);
       }),
-      nutrition: (day.meals?.items ?? []).map((m) => line(`m:${m.id}`, mealTitle(m), macroText(m), macroText(m.protein > 15 && varies(m.id, 0.25) ? { ...m, protein: m.protein - 8, carbs: m.carbs + 10 } : m), "Not logged")),
+      nutrition: (day.meals?.items ?? []).map((m) => line(`m:${m.id}`, mealTitle(m), macroText(m), macroText(m.protein > 15 && ateOtherwise(client.id, date, m) ? { ...m, protein: m.protein - 8, carbs: m.carbs + 10 } : m), "Not logged")),
       tasks: (day.tasks?.tasks ?? []).map((t) => line(`t:${t.id}`, t.text, "", "", "Missed"))
     };
     return `<div class="editor-cols review">${PILLARS.map((x) => `<section><h4>${pillarBar(x, score[x[0]], true, x[0] === "training" && day.rest ? "Rest" : "None")}${copyButton(x[0])}</h4>${rows[x[0]].length
@@ -1162,7 +735,7 @@
 
   function initClient() {
     const asked = new URLSearchParams(location.search);
-    const client = findClient(asked.get("id"));
+    const client = getClient(asked.get("id"));
     if (!client) {
       $("main").innerHTML = '<h1>Client not found</h1><p class="hint">This client was deleted, or the link is wrong. <a href="index.html">Back to dashboard</a></p>';
       return;
@@ -1194,7 +767,7 @@
     /* ----- The program that Overview and Check-ins show ----- */
 
     const pickHtml = () => {
-      const list = getPrograms(client);
+      const list = getPrograms(client.id);
       const of = (status) => list.filter((p) => statusOf(p) === status);
       const now = getProgram(client).id;
       const say = { Current: () => "current", Upcoming: (p) => `starts ${shortDate(dayOne(p))}`, Past: rangeOf };
@@ -1202,7 +775,7 @@
     };
     // The program picked, the days it covers so far, and the check-ins on them, newest first.
     const showing = () => {
-      const list = getPrograms(client);
+      const list = getPrograms(client.id);
       if (!find(list, picked)) picked = null; // removed, or never picked
       const p = find(list, picked) ?? getProgram(client);
       const all = checkIns(client);
@@ -1323,7 +896,7 @@
       [...days].reverse().forEach((d) => {
         const checks = getChecks(client, d.date, d.day);
         exercisesOf(d.day).filter((x) => checks.includes(`x:${x.id}`)).forEach((x) => {
-          const used = loggedWeight(client, d.date, d.week, x);
+          const used = getLoggedLoad(client.id, d.date, d.week, x);
           if (!used) return;
           const key = `${x.exercise.trim().toLowerCase()}|${used.loadUnit}`;
           const lift = lifts.get(key) ?? { name: x.exercise, unit: used.loadUnit, logs: [] };
@@ -1382,7 +955,7 @@
 
     const drawOverview = () => {
       const now = showing();
-      const mood = getMood(client);
+      const mood = moodOn(client);
       const waiting = statusOf(now.p) === "Upcoming";
       $("tab-overview").innerHTML = `<div class="tab-top"><dl class="facts"><div><dt>Mood today</dt><dd class="mood-cell">${face(mood)}${mood.label}</dd></div><div><dt>Last check-in</dt><dd>${ago(lastCheckIn(client))}</dd></div><div><dt>Next up</dt><dd>${nextHtml(client)}</dd></div></dl>${pickHtml()}</div>
         ${waiting ? waitingHtml(now.p) : `${timelineHtml(now)}<div class="overview">${Object.keys(CARDS).map((id) => `<section id="card-${id}" aria-label="${CARDS[id][0]}"></section>`).join("")}</div><div class="tip" id="overviewTip" hidden></div>`}`;
@@ -1564,12 +1137,12 @@
 
     const drawThread = () => {
       const list = $("tab-messages").querySelector(".thread");
-      list.innerHTML = bubbles(client, getMessages(client));
+      list.innerHTML = bubbles(client, getMessages(client.id));
       list.scrollTop = list.scrollHeight;
     };
     const drawMessages = () => {
       if (!$("messageText")) $("tab-messages").innerHTML = `<div class="chat"><ul class="thread" tabindex="0" aria-label="Messages with ${esc(client.name)}"></ul>${composer(client)}</div>`;
-      saveIn(KEYS.read, client.id, Date.now());
+      markRead(client.id);
       showUnread();
       drawThread();
     };
@@ -1620,7 +1193,7 @@
 
     show(TABS.some(([id]) => id === asked.get("tab")) ? asked.get("tab") : "overview");
     keepFresh(() => {
-      if (!findClient(client.id)) { location.href = "index.html"; return; } // deleted in another tab
+      if (!getClient(client.id)) { location.href = "index.html"; return; } // deleted in another tab
       if (tab !== "program") DRAW[tab](); // the calendar keeps itself up to date
       drawHead();
     });
@@ -1629,11 +1202,11 @@
   /* ================= Messages ================= */
 
   function initMessages() {
-    let client = findClient(new URLSearchParams(location.search).get("client"));
+    let client = getClient(new URLSearchParams(location.search).get("client"));
     const narrow = matchMedia("(max-width: 720px)");
 
     const renderList = () => {
-      const rows = listedClients(client).map((c) => ({ c, last: getMessages(c).at(-1) })).sort((a, b) => b.last.at - a.last.at);
+      const rows = listedClients(client).map((c) => ({ c, last: getMessages(c.id).at(-1) })).sort((a, b) => b.last.at - a.last.at);
       $("threadList").innerHTML = rows.map(({ c, last }) => {
         const unread = isUnread(c);
         return `<li><button type="button" data-id="${c.id}"${unread ? ' class="unread"' : ""}${c === client ? ' aria-current="true"' : ""}>${avatar(c)}<span class="thread-text"><span><strong>${esc(c.name)}</strong><time>${ago(last.at)}</time></span><small>${last.from === "coach" ? "You: " : ""}${esc(last.text)}</small></span>${unread ? '<i class="dot"><span class="visually-hidden">Unread</span></i>' : ""}</button></li>`;
@@ -1642,7 +1215,7 @@
     };
     const drawThread = () => {
       const list = $("chat").querySelector(".thread");
-      list.innerHTML = bubbles(client, getMessages(client));
+      list.innerHTML = bubbles(client, getMessages(client.id));
       list.scrollTop = list.scrollHeight;
     };
     const renderChat = () => {
@@ -1653,7 +1226,7 @@
     };
     const open = (next) => {
       client = next;
-      if (client) saveIn(KEYS.read, client.id, Date.now());
+      if (client) markRead(client.id);
       history.replaceState(null, "", client ? `?client=${client.id}` : location.pathname);
       renderList();
       renderChat();
@@ -1663,7 +1236,7 @@
     $("threadList").addEventListener("click", (e) => {
       const button = e.target.closest("button");
       if (!button) return;
-      open(findClient(button.dataset.id));
+      open(getClient(button.dataset.id));
       if (!narrow.matches) $("messageText").focus();
     });
     $("chat").addEventListener("click", (e) => {
@@ -1677,7 +1250,7 @@
     const latest = renderList();
     open(client ?? (narrow.matches ? null : latest));
     keepFresh(() => {
-      if (client && !findClient(client.id)) { // deleted in another tab
+      if (client && !getClient(client.id)) { // deleted in another tab
         client = null;
         const next = renderList();
         return open(narrow.matches ? null : next);
@@ -2095,9 +1668,9 @@
 
   // filters: groups of tags. Tags picked in one group widen the list, a second group narrows it.
   const KINDS = [
-    { id: "workouts", one: "workout", label: "Workouts", pillar: "training", symbol: "train", filters: [["Strength", "Hypertrophy", "Cardio", "Mobility"], ["Upper", "Lower", "Full body"]] },
-    { id: "meals", one: "meal plan", label: "Meals", pillar: "nutrition", symbol: "eat", filters: [["Breakfast", "Lunch", "Dinner", "Snack"], ["High protein"]] },
-    { id: "tasks", one: "task list", label: "Tasks", pillar: "tasks", symbol: "tasks", filters: [["Habits", "Recovery", "Check-in"]] }
+    { id: "workouts", one: "workout", label: "Workouts", pillar: "training", symbol: "train", filters: TAG_GROUPS.workouts },
+    { id: "meals", one: "meal plan", label: "Meals", pillar: "nutrition", symbol: "eat", filters: TAG_GROUPS.meals },
+    { id: "tasks", one: "task list", label: "Tasks", pillar: "tasks", symbol: "tasks", filters: TAG_GROUPS.tasks }
   ];
 
   // One line about a library item, for example "4 exercises · Strength · Lower".
@@ -2225,14 +1798,9 @@
   function templateTools(changed) {
     // Saves the library, and the custom tags when they change too. Either both are saved or neither.
     const store = (kind, change, tags, renamed) => {
-      const library = getLibrary();
-      const before = load(KEYS.tags, {});
-      change(library[kind]);
-      let ok = !tags || save(KEYS.tags, { ...before, [kind]: tags });
-      if (ok && !save(KEYS.library, library)) {
-        ok = false;
-        if (tags) save(KEYS.tags, before);
-      }
+      const items = getLibrary()[kind];
+      change(items);
+      const ok = saveLibrary(kind, items, tags);
       changed(kind, ok && renamed);
       return ok;
     };
@@ -2303,7 +1871,7 @@
               const i = list.findIndex((x) => x.id === next.id);
               if (i < 0) list.unshift(next);
               else list[i] = next;
-            }, fresh.length ? [...customTags(kind), ...fresh] : undefined);
+            }, fresh.length ? [...getTags(kind), ...fresh] : undefined);
             if (!ok) return "Couldn't save. This browser's storage is full or blocked.";
             toast(`${name} saved`);
           }
@@ -2323,7 +1891,7 @@
         const { one, label } = find(KINDS, kind);
         const none = `<p class="hint">No custom tags yet. To make one, type it in the Tags field when you create or edit a ${one}.</p>`;
         const countOf = (tag) => plural(getLibrary()[kind].filter((t) => t.tags.includes(tag)).length, one);
-        const tags = customTags(kind);
+        const tags = getTags(kind);
         openSheet({
           title: `${label.replace(/s$/, "")} tags`, small: true, cancel: "Close", submit: tags.length ? "Save names" : "Done",
           body: tags.length ? `<ul class="tag-rows">${tags.map((tag) => `<li><input type="text" maxlength="24" autocomplete="off" value="${esc(tag)}" data-old="${esc(tag)}" aria-label="Name of tag ${esc(tag)}"><small>${countOf(tag)}</small><button class="outline" type="button" data-drop aria-label="Delete tag ${esc(tag)}">Delete</button></li>`).join("")}</ul>` : none,
@@ -2335,7 +1903,7 @@
               title: `Delete "${tag}"?`, small: true, danger: true, submit: "Delete tag",
               body: `<p>${/^0/.test(countOf(tag)) ? `No ${label.toLowerCase()} use it.` : `This removes it from ${countOf(tag)}. The ${label.toLowerCase()} themselves stay.`}</p>`,
               onSubmit: () => {
-                const ok = store(kind, (list) => list.forEach((t) => { t.tags = t.tags.filter((x) => x !== tag); }), customTags(kind).filter((x) => x !== tag));
+                const ok = store(kind, (list) => list.forEach((t) => { t.tags = t.tags.filter((x) => x !== tag); }), getTags(kind).filter((x) => x !== tag));
                 if (!ok) return "Couldn't save. This browser's storage is full or blocked.";
                 row.remove();
                 if (!el.querySelector("[data-old]")) {
@@ -2348,7 +1916,7 @@
             });
           }),
           onSubmit: (el) => {
-            const current = customTags(kind);
+            const current = getTags(kind);
             const rows = [...el.querySelectorAll("[data-old]")].filter((input) => current.includes(input.dataset.old));
             const names = [...find(KINDS, kind).filters.flat(), ...current.filter((tag) => !rows.some((input) => input.dataset.old === tag))];
             const renamed = {};
@@ -2442,10 +2010,10 @@
     const narrow = matchMedia("(max-width: 720px)");
 
     $("drawerClose").innerHTML = icon("close");
-    const program = () => (fixed ? find(getPrograms(client), viewed) ?? programToEdit(client) : build);
+    const program = () => (fixed ? find(getPrograms(client.id), viewed) ?? programToEdit(client) : build);
     const locked = () => fixed && statusOf(program()) === "Past"; // what's done stays as it was
     const saveCurrent = (next) => {
-      if (fixed) return saveProgram(client, next);
+      if (fixed) return saveProgram(client.id, next);
       build = next;
       return true;
     };
@@ -2455,7 +2023,7 @@
     const SHORT_DAY = { weekday: "short", month: "short", day: "numeric" };
     const LONG_DAY = { weekday: "long", month: "long", day: "numeric" };
 
-    const contents = () => JSON.stringify([build.name.trim(), build.days]);
+    const contents = () => planText([build.name.trim(), build.days]);
     const markKept = () => { kept = contents(); };
     const unsaved = () => !fixed && contents() !== kept && !!(templateId || build.name.trim() || build.days.some(Boolean));
     // Puts another program on the page: a template, or a blank one.
@@ -2476,12 +2044,12 @@
     // Returns false only when the browser refused to save.
     const commit = (change, message) => {
       if (locked()) { toast("Past programs can't be changed. Duplicate it as a new program instead."); return false; }
-      const list = fixed && getPrograms(client);
+      const list = fixed && getPrograms(client.id);
       const before = clone(program());
       const next = clone(before);
       change(next);
       next.days = next.days.map((d) => (isBlank(d) ? null : d));
-      if (JSON.stringify(before) === JSON.stringify(next)) return true;
+      if (planText(before) === planText(next)) return true;
       if (!saveCurrent(next)) { render(); return false; }
       undoStack.push(fixed ? { list, viewed } : { program: before });
       if (undoStack.length > 40) undoStack.shift();
@@ -2493,7 +2061,7 @@
       const step = undoStack.pop();
       if (fixed) {
         const from = program();
-        savePrograms(client, step.list);
+        savePrograms(client.id, step.list);
         viewed = step.viewed;
         const now = program();
         if (now.id !== from.id || now.start !== from.start) resetView();
@@ -2683,7 +2251,7 @@
 
     // The client's programs, to pick the one on the page. Past ones are folded away until one is open or asked for.
     const drawList = (now) => {
-      const list = getPrograms(client);
+      const list = getPrograms(client.id);
       const about = { Current: (p) => `${placeOf(p)}${endOf(p) < fullEnd(p) ? ` \u00b7 ends ${shortDate(endOf(p))}` : ""}`, Upcoming: (p) => `starts ${shortDate(dayOne(p))}`, Past: rangeOf };
       const chip = (p) => `<button type="button" data-program="${p.id}" aria-pressed="${p.id === now.id}"><b>${esc(p.name)}</b> \u00b7 ${statusOf(p)} \u00b7 ${about[statusOf(p)](p)}</button>`;
       const past = list.filter((p) => statusOf(p) === "Past").reverse();
@@ -2698,7 +2266,7 @@
         const status = statusOf(p);
         $("planAbout").innerHTML = `<p>${placeOf(p)} · <span class="when">${rangeOf(p)}</span></p>${status === "Past" ? '<p class="hint">Read-only. Its days and results stay as they were.</p>' : ""}`;
         $("editDetails").hidden = status === "Past";
-        $("removeProgram").hidden = status !== "Upcoming" || getPrograms(client).length < 2;
+        $("removeProgram").hidden = status !== "Upcoming" || getPrograms(client.id).length < 2;
         $("duplicateProgram").hidden = status !== "Past";
         $("planner").classList.toggle("locked", status === "Past");
         drawList(p);
@@ -2792,10 +2360,10 @@
     };
     // The build's name, its template, and what saving will do.
     const drawBuild = () => {
-      const from = find(getStarters(), templateId);
+      const from = find(getTemplates(), templateId);
       if (!from) templateId = null; // deleted in another tab
       if ($("buildName").value !== build.name) $("buildName").value = build.name;
-      const options = `<option value="">${from ? "Start a blank program" : "Pick a template"}</option>${getStarters().map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}`;
+      const options = `<option value="">${from ? "Start a blank program" : "Pick a template"}</option>${getTemplates().map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}`;
       if ($("loadTemplate").dataset.html !== options) { $("loadTemplate").innerHTML = options; $("loadTemplate").dataset.html = options; }
       $("loadTemplate").value = templateId ?? "";
       $("buildNote").textContent = !from ? "" : sameName(from.name, build.name) ? "Saving updates this template. Change the name to save a new one." : `Saving makes a new template. ${from.name} stays as it is.`;
@@ -2821,7 +2389,7 @@
       };
     }
     function draw() {
-      if (fixed && !findClient(client.id)) return; // deleted in another tab; the profile page moves on
+      if (fixed && !getClient(client.id)) return; // deleted in another tab; the profile page moves on
       const p = program();
       weeksBox.style.minHeight = "";
       const rescroll = columnScroll();
@@ -2902,7 +2470,7 @@
       if (!day) return `<p class="hint">Nothing ${now ? "is planned for today" : "was planned"}.</p>`;
       if (!score) return '<p class="hint">No results for this day. It was planned after the date had passed.</p>';
       const mood = moodOn(client, date, score);
-      const note = noteOn(client, date, score);
+      const note = getNote(client.id, date, score);
       return `<div class="feedback"><strong class="overall">${score.overall ?? 0}%${now ? "<small>so far</small>" : ""}</strong><span class="mood-cell">${face(mood)}${mood.label}</span><p>${note ? `"${esc(note)}"` : `<span class="hint">${now ? "No note yet." : "No note from the client."}</span>`}</p></div>
         ${resultsHtml(client, day, date, Math.floor(daysBetween(p.start, date) / 7) + 1, score, locked() ? undefined : (pillar) => copyIcon({ training: "sessions", nutrition: "meals", tasks: "tasks" }[pillar]))}`;
     };
@@ -3193,7 +2761,7 @@
             const moved = from !== oldStart;
             const lost = days.slice(weeks * 7).filter(Boolean).length;
             // It can't run into another program, but the one before it may end earlier or later when this one hasn't started.
-            const others = getPrograms(client).filter((p) => p.id !== id);
+            const others = getPrograms(client.id).filter((p) => p.id !== id);
             const start = moved ? addDays(old.start, daysBetween(oldStart, from)) : old.start;
             const until = !moved && old.end ? endOf({ ...old, weeks }) : addDays(start, weeks * 7 - 1);
             const before = others.findLast((p) => dayOne(p) < from);
@@ -3215,7 +2783,7 @@
                 p.days = Array.from({ length: weeks * 7 }, (_, i) => p.days[i] ?? null);
               }
             }, lost ? `Shortened to ${plural(weeks, "week")}. ${plural(lost, "planned day")} removed` : refit ? `Details saved. ${before.name} now ends on ${shortDate(endOf(refit))}` : "Details saved");
-            if (!saved || (refit && !savePrograms(client, getPrograms(client).map((p) => (p.id === refit.id ? refit : p))))) return FULL;
+            if (!saved || (refit && !savePrograms(client.id, getPrograms(client.id).map((p) => (p.id === refit.id ? refit : p))))) return FULL;
             if (moved) { resetView(); render(); }
           }
         });
@@ -3223,7 +2791,7 @@
 
       // Swaps the whole list, for changes that involve more than the program on the page.
       const changeList = (next, show, message) => {
-        const step = { list: getPrograms(client), viewed };
+        const step = { list: getPrograms(client.id), viewed };
         if (!next()) return FULL;
         undoStack.push(step);
         view(show());
@@ -3231,8 +2799,8 @@
       };
       // from: a program to copy, or nothing to pick one in the form.
       const newProgram = (from) => guard(() => {
-        const starters = [...(from ? [{ ...from, id: "copy" }] : []), ...getStarters()];
-        const last = getPrograms(client).at(-1);
+        const starters = [...(from ? [{ ...from, id: "copy" }] : []), ...getTemplates()];
+        const last = getPrograms(client.id).at(-1);
         openSheet({
           title: from ? `Duplicate ${from.name}` : `New program for ${firstName(client)}`, submit: "Create program",
           body: `<div class="field"><label for="npFrom">Start from</label><select id="npFrom"><option value="">Blank program</option>${starters.map((s) => `<option value="${s.id}"${s.id === "copy" ? " selected" : ""}>${esc(s.name)} (${plural(s.weeks, "week")})</option>`).join("")}</select></div>
@@ -3253,7 +2821,7 @@
             if (wrong) return wrong;
             const start = $("npStart").value;
             const template = find(starters, $("npFrom").value);
-            const plan = { name, weeks, days: template ? fitDays(template.days, weeks) : Array(weeks * 7).fill(null) };
+            const plan = { templateId: template?.id === "copy" ? from.templateId : template?.id, name, weeks, days: template ? fitDays(template.days, weeks) : Array(weeks * 7).fill(null) };
             let id;
             return askToFit(client, name, weeks, $("npStart"), () => {
               const problem = changeList(() => (id = addProgram(client, plan, start)), () => id, `${name} created for ${firstName(client)}`);
@@ -3267,10 +2835,10 @@
       // Only a program that hasn't started can go, so there are never results to lose.
       $("removeProgram").addEventListener("click", () => guard(() => {
         const gone = program();
-        const rest = getPrograms(client).filter((p) => p.id !== gone.id);
+        const rest = getPrograms(client.id).filter((p) => p.id !== gone.id);
         const before = rest.findLast((p) => dayOne(p) < dayOne(gone));
         const longer = before?.end === addDays(dayOne(gone), -1) && statusOf(before) !== "Past" ? endBefore(before, rest.find((p) => dayOne(p) > dayOne(gone)) && dayOne(rest.find((p) => dayOne(p) > dayOne(gone)))) : null;
-        changeList(() => savePrograms(client, rest.map((p) => (p.id === longer?.id ? longer : p))), () => null, `${gone.name} removed.${longer ? ` ${longer.name} runs to ${shortDate(endOf(longer))} again.` : ""}`);
+        changeList(() => savePrograms(client.id, rest.map((p) => (p.id === longer?.id ? longer : p))), () => null, `${gone.name} removed.${longer ? ` ${longer.name} runs to ${shortDate(endOf(longer))} again.` : ""}`);
         $("programList").querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
       }));
       const view = (id) => {
@@ -3283,8 +2851,8 @@
         const { program: id } = e.target.closest("[data-program]")?.dataset ?? {};
         if (id) return guard(() => { view(id); $("programList").querySelector(`[data-program="${id}"]`).focus({ preventScroll: true }); });
         if (!e.target.closest("[data-past]")) return;
-        const past = getPrograms(client).filter((p) => statusOf(p) === "Past");
-        const inside = locked() && past.length < getPrograms(client).length;
+        const past = getPrograms(client.id).filter((p) => statusOf(p) === "Past");
+        const inside = locked() && past.length < getPrograms(client.id).length;
         const toggle = () => {
           showPast = inside ? false : !showPast;
           if (inside) view(null); // folding the list away also leaves the past program that was open
@@ -3304,7 +2872,7 @@
           if (!name) return invalid($("stName"), "Name the template.");
           if (templateNameTaken(name)) return invalid($("stName"), "Another template already has that name.");
           const { weeks, days } = program();
-          if (!putTemplate({ id: newId(), name, weeks, days })) return FULL;
+          if (!saveTemplate({ id: newId(), name, weeks, days })) return FULL;
           toast(`${name} saved. Load it under Programming.`);
         }
       })));
@@ -3319,7 +2887,7 @@
       $("loadTemplate").addEventListener("change", (e) => {
         const { value } = e.target;
         e.target.value = templateId ?? "";
-        leave(() => start(find(getStarters(), value)));
+        leave(() => start(find(getTemplates(), value)));
       });
       // Both actions need a name. Returns "" when it's missing or unusable, with the reason shown under the field.
       const nameOr = (problem) => {
@@ -3332,24 +2900,24 @@
       };
 
       $("saveTemplate").addEventListener("click", () => guard(() => {
-        const from = find(getStarters(), templateId);
+        const from = find(getTemplates(), templateId);
         const update = from && sameName(from.name, build.name);
         const name = nameOr((n) => !update && templateNameTaken(n) && "Another template already has that name.");
         if (!name) return;
         const template = { id: update ? from.id : newId(), name, weeks: build.weeks, days: clone(build.days) };
-        if (!putTemplate(template)) return;
+        if (!saveTemplate(template)) return;
         templateId = template.id;
         markKept();
         render();
-        if (update) toast(`${name} updated`, () => { putTemplate(from); if (templateId === from.id) kept = JSON.stringify([from.name, from.days]); render(); });
+        if (update) toast(`${name} updated`, () => { saveTemplate(from); if (templateId === from.id) kept = planText([from.name, from.days]); render(); });
         else toast(`${name} saved as a template`);
       }));
 
       $("deleteTemplate").addEventListener("click", () => leave(() => {
-        const template = find(getStarters(), templateId);
-        if (!template || !dropTemplate(template.id)) return render();
+        const template = find(getTemplates(), templateId);
+        if (!template || !deleteTemplate(template.id)) return render();
         start(null);
-        toast(`${template.name} deleted`, () => leave(() => { putTemplate(template); start(template); }));
+        toast(`${template.name} deleted`, () => leave(() => { saveTemplate(template); start(template); }));
       }));
 
       $("addWeek").addEventListener("click", () => {
@@ -3382,29 +2950,29 @@
             };
             $("asKind").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { kind = b.dataset.kind; draw(); } });
             $("asClient").addEventListener("change", (e) => {
-              const c = findClient(e.target.value);
-              const now = c && getPrograms(c).findLast((p) => statusOf(p) !== "Past");
+              const c = getClient(e.target.value);
+              const now = c && getPrograms(c.id).findLast((p) => statusOf(p) !== "Past");
               $("asReplaces").textContent = now ? `${firstName(c)} has ${now.name} until ${shortDate(endOf(now))}. If the dates overlap, you'll be asked first.` : "";
             });
             watchStart("asStart");
             draw();
           },
           onSubmit: () => {
-            const target = findClient($("asClient").value);
+            const target = getClient($("asClient").value);
             const wrong = (kind === "new" ? personError() : target ? "" : invalid($("asClient"), "Pick a client.")) || badDate($("asStart"));
             if (wrong) return wrong;
             const from = $("asStart").value;
-            const plan = { ...clone(build), name };
+            const plan = { ...clone(build), name, templateId };
             if (kind === "new") {
               const person = { ...readPerson(), program: name, start: from, plan };
               if (!addInvite(person)) return FULL;
               toast(`Invite for ${person.name} created with ${name}`);
             } else {
               return askToFit(target, name, plan.weeks, $("asStart"), () => {
-                const before = getPrograms(target);
+                const before = getPrograms(target.id);
                 if (!addProgram(target, plan, from)) return FULL;
                 markKept();
-                toast(`${name} assigned to ${firstName(target)}`, () => savePrograms(target, before));
+                toast(`${name} assigned to ${firstName(target)}`, () => savePrograms(target.id, before));
               });
             }
             markKept();
@@ -3529,8 +3097,7 @@
       if (e.target.closest("[data-more]")) { menuFor = id; return; } // the button itself opens the menu
       if (e.target.closest("[data-place], [data-quick]")) return addItem(itemOf(el), e.target.closest("[data-place]") ? "[data-place]" : "[data-quick]");
       if (e.target.closest("[data-star]")) {
-        const list = getFavorites();
-        save(KEYS.favorites, list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+        toggleFavorite(id);
         return redraw(id, "[data-star]");
       }
       if (!e.target.closest(".tpl-main")) return;
@@ -3710,7 +3277,7 @@
     });
 
     if (fixed) { resetView(); render(); }
-    else start(find(getStarters(), new URLSearchParams(location.search).get("template")));
+    else start(find(getTemplates(), new URLSearchParams(location.search).get("template")));
     renderLibrary();
     keepFresh(() => { render(); renderLibrary(); });
   }
@@ -3721,24 +3288,11 @@
     const name = $("inviteName");
     const email = $("inviteEmail");
     const program = $("inviteProgram");
-    const DAY = 864e5;
-    const past = (name, email, program, days, status) => ({ name, email, program, sentAt: Date.now() - days * DAY, status });
-    const SAMPLE_HISTORY = [
-      past("Nina Alvarez", "nina@example.com", "First 5K", 8, "Accepted"),
-      past("Devon Brooks", "devon@example.com", "Back on Track", 14, "Accepted"),
-      past("Riley Chen", "riley@example.com", "Lean Out", 19, "Canceled"),
-      past("Maya Torres", "maya@example.com", "Strength Base", 25, "Accepted"),
-      past("Omar Haddad", "omar@example.com", "Muscle Builder", 33, "Expired"),
-      past("Elena Rossi", "elena@example.com", "First 5K", 45, "Accepted"),
-      past("Grace Kim", "grace@example.com", "Back on Track", 52, "Expired"),
-      past("Marcus Hill", "marcus@example.com", "Muscle Builder", 66, "Accepted")
-    ];
-    const getHistory = () => load(KEYS.history, SAMPLE_HISTORY);
     let show = "All";
     const MARKS = { Accepted: "M3 11l5 5L17 4", Expired: "M10 3v14M5 3h10M5 17h10", Canceled: "M5 5l10 10M15 5L5 15", Pending: "M5 10h.1M10 10h.1M15 10h.1" };
 
     const renderHistory = () => {
-      const all = [...getInvites().map((i) => ({ ...i, status: "Pending" })), ...getHistory()].sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0));
+      const all = [...getInvites().map((i) => ({ ...i, status: "Pending" })), ...getInviteHistory()].sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0));
       $("historyFilters").innerHTML = ["All", "Accepted", "Expired", "Canceled", "Pending"].map((s) => `<button type="button" data-status="${s}" aria-pressed="${s === show}">${s}<span>${s === "All" ? all.length : all.filter((i) => i.status === s).length}</span></button>`).join("");
       const when = (time) => new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
       $("historyRows").innerHTML = all.filter((i) => show === "All" || i.status === show).map((i) => `<tr><th scope="row">${esc(i.name)}</th><td>${esc(i.email)}</td><td>${esc(i.program || "Not picked yet")}</td><td>${i.sentAt ? when(i.sentAt) : "Earlier"}</td><td><span class="status invite-${i.status.toLowerCase()}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${MARKS[i.status]}"/></svg>${i.status}</span></td></tr>`).join("")
@@ -3751,7 +3305,7 @@
       renderHistory();
       $("historyFilters").querySelector(`[data-status="${show}"]`).focus();
     });
-    program.innerHTML = `<option value="">Decide later</option>${getStarters().map((s) => `<option value="${esc(s.name)}">${esc(s.name)} (${s.weeks} weeks)</option>`).join("")}`;
+    program.innerHTML = `<option value="">Decide later</option>${getTemplates().map((s) => `<option value="${esc(s.name)}">${esc(s.name)} (${s.weeks} weeks)</option>`).join("")}`;
 
     const setError = (id, message, input) => {
       $(id).textContent = message;
@@ -3794,20 +3348,15 @@
       const invite = invites[index];
       if (!invite) return render(); // canceled in another tab
       if (act === "resend") {
-        if (!save(KEYS.invites, invites.map((i) => (i === invite ? { ...i, sentAt: Date.now(), resent: true } : i)))) return;
+        if (!resendInvite(invite.id)) return;
         render();
         toast(`Invite for ${invite.name} marked as resent`);
         $("inviteList").querySelector(`[data-email="${CSS.escape(address)}"] [data-act="resend"]`).focus();
       } else {
-        const history = getHistory();
-        const entry = { ...invite, status: "Canceled", canceledAt: Date.now() };
-        if (!save(KEYS.history, [entry, ...history]) || !save(KEYS.invites, invites.filter((i) => i !== invite))) return;
+        if (!cancelInvite(invite.id)) return;
         render();
         toast(`Invite for ${invite.name} canceled`, () => {
-          const now = getInvites();
-          if (!now.some((i) => sameEmail(i.email, address))) now.splice(index, 0, invite);
-          save(KEYS.invites, now);
-          save(KEYS.history, getHistory().filter((i) => i.canceledAt !== entry.canceledAt));
+          restoreInvite(invite, index);
           render();
         });
         name.focus();
@@ -3820,6 +3369,7 @@
 
   /* ================= Start ================= */
 
+  onSaveError(() => toast("Couldn't save. This browser's storage is full or blocked."));
   initShell();
   ({ dashboard: initDashboard, client: initClient, programs: initPrograms, messages: initMessages, invite: initInvite })[document.body.dataset.page]();
 })();
