@@ -22,6 +22,7 @@ It will grow into a coach app and a client app that share one backend and databa
 | `js/sample-data.js` | Demo clients, library and results. Only `js/data.js` uses it |
 | `js/data.js` | Reads and saves everything |
 | `js/api.js` | Calls to outside services: exercise search at wger |
+| `js/exercises.js` | Shared parts for the exercise database: search messages, thumbnails, details. Only on pages that use it |
 | `js/main.js` | The side menu on every page, and the five main pages |
 | `js/exercise-finder.js` | The Exercise Finder page |
 | `css/styles.css` | All styling |

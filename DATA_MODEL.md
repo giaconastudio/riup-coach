@@ -35,6 +35,7 @@ coach
 │   └── message ....... message.clientId
 ├── template .......... template.coachId; same weeks and days as a program, without dates
 ├── library ........... workouts, meal plans and task lists to build days with
+├── saved exercise .... savedExercise.coachId, savedExercise.wgerId (at wger, outside the app)
 ├── favorite exercise . favorite.coachId, favorite.wgerId (at wger, outside the app)
 └── invite ............ invite.coachId, invite.templateId
 ```
@@ -112,6 +113,8 @@ What is prescribed. What was really done goes in the check-in.
 | `note` | Cues |
 | `block` | `warmup`, `main` or `cooldown` |
 | `group` | Id of its group in the same session, or null |
+| `source` | `wger` when it was picked from the exercise database. Missing when the coach typed it |
+| `wgerId` | With `source`: its number at wger. Both go away when the coach renames the exercise |
 
 ### Meal
 `label` ("Breakfast"), `food`, and `protein`, `carbs`, `fat` in grams.
@@ -123,8 +126,21 @@ What is prescribed. What was really done goes in the check-in.
 `getLibrary`, `saveLibrary`. Written by the coach app. Three kinds, each with `name` and `tags`:
 **workouts** (`exercises`, `groups`), **meals** (`items`), **tasks** (`tasks`).
 
+### Saved exercise
+`getExercises`, `saveExercise`, `deleteExercise`, `restoreExercise`. Written by the coach app, with "Save to my library" on the Programming page. A single exercise in the coach's library, copied from the exercise database. It says what an exercise *is*. The exercise on a day says how much of it to do.
+
+| Field | Meaning |
+|---|---|
+| `coachId` | Whose library it is in |
+| `name`, `category`, `image` | As at wger. `image` is a web address, or empty |
+| `description`, `muscles`, `otherMuscles` | Text, and two lists of muscle names |
+| `source` | Where it came from. Always `wger` for now, shown as "From database" |
+| `wgerId` | Its number at wger. A coach has each one at most once |
+
+An exercise on a day and a saved exercise belong together when their `wgerId` is the same.
+
 ### Favorite exercise
-`getFavoriteExercises`, `toggleFavoriteExercise`. Written by the coach app, on the Exercise Finder page. An exercise starred from wger, the outside exercise database. It is not linked to the exercises in programs.
+`getFavoriteExercises`, `toggleFavoriteExercise`. Written by the coach app, on the Exercise Finder page. An exercise starred there. It is separate from saved exercises; when the page goes away, turn these into saved exercises.
 
 | Field | Meaning |
 |---|---|
@@ -171,6 +187,8 @@ Accepting one doesn't work yet. It should create the client, and put a `clientId
 ## Settings, not records
 Small preferences of the coach, without ids or dates of their own: favorite library items, own tags per kind, how often each item was used, and when each conversation was last read. In a database they get a coach id.
 
+The last 20 searches in the exercise database are kept in sessionStorage until the browser tab closes, so the same search isn't sent twice. They are not records and don't move to a database.
+
 ## Where it is saved now
 In the browser's localStorage, under keys that start with `riup.`, listed at the top of `js/data.js`. `riup.schema` is the version of this model, now **2**. When saved data changes shape, raise it and add a step to `upgrade()`.
 
@@ -180,4 +198,4 @@ In the browser's localStorage, under keys that start with `riup.`, listed at the
 3. **Demo results are mixed into the reading functions.** Delete `js/sample-data.js` and the parts of `js/data.js` that use it.
 4. **Accounts.** Nothing checks who is asking. The backend must: a coach sees only their clients, a client only themselves.
 5. **`done` ids** have a prefix. In tables this is a type and an id.
-6. **Exercises are plain text.** Progress on one lift over time needs a shared exercise list with ids.
+6. **Most exercises are plain text.** Progress on one lift over time needs a shared exercise list with ids. Exercises from the database already have one in `wgerId`; typed ones don't.

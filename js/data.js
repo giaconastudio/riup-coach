@@ -14,7 +14,7 @@
 
   const KEYS = {
     schema: "riup.schema", clients: "riup.clients", programs: "riup.programs", templates: "riup.starters", library: "riup.library", checkIns: "riup.checkIns",
-    messages: "riup.messages", read: "riup.read", invites: "riup.invites", inviteHistory: "riup.inviteHistory", tags: "riup.tags", favorites: "riup.favorites", favoriteExercises: "riup.favoriteExercises", use: "riup.use"
+    messages: "riup.messages", read: "riup.read", invites: "riup.invites", inviteHistory: "riup.inviteHistory", tags: "riup.tags", favorites: "riup.favorites", favoriteExercises: "riup.favoriteExercises", exercises: "riup.exercises", use: "riup.use"
   };
   const SCHEMA = 2; // goes up when the shape of saved data changes, with a step in upgrade() below
 
@@ -290,6 +290,29 @@
     const list = getFavorites();
     return write(KEYS.favorites, list.includes(itemId) ? list.filter((id) => id !== itemId) : [...list, itemId]);
   };
+  // Single exercises a coach saved to their library, newest first.
+  const getExercises = () => clone(read(KEYS.exercises, []));
+  // exercise: from js/api.js. Everything about it is copied, so it stays the same when the database changes. Saving one twice does nothing.
+  const saveExercise = ({ wgerId, name, category, image, description, muscles, otherMuscles }) => {
+    const list = read(KEYS.exercises, []);
+    return list.some((x) => x.wgerId === wgerId) || write(KEYS.exercises, [stamp({ id: newId(), coachId: sample.coach.id, name, category, image, description, muscles, otherMuscles, source: "wger", wgerId }), ...list]);
+  };
+  const deleteExercise = (exerciseId) => write(KEYS.exercises, read(KEYS.exercises, []).filter((x) => x.id !== exerciseId));
+  // Takes back a delete. index: the place it had in the list.
+  const restoreExercise = (exercise, index) => {
+    const list = read(KEYS.exercises, []).filter((x) => x.wgerId !== exercise.wgerId);
+    return write(KEYS.exercises, [...list.slice(0, index), stamp(clone(exercise), {}), ...list.slice(index)]);
+  };
+
+  // The last searches in the exercise database, kept until the browser tab is closed. Not records: they can go at any time.
+  const SEARCHES = "riup.searches";
+  const MOST_SEARCHES = 20;
+  const keptSearches = () => { try { return JSON.parse(sessionStorage.getItem(SEARCHES)) ?? []; } catch { return []; } };
+  const getKeptSearch = (term) => keptSearches().find((s) => s.term === term)?.answer ?? null;
+  const keepSearch = (term, answer) => {
+    try { sessionStorage.setItem(SEARCHES, JSON.stringify([{ term, answer }, ...keptSearches().filter((s) => s.term !== term)].slice(0, MOST_SEARCHES))); } catch { /* no room: the search is just sent again next time */ }
+  };
+
   // Exercises from wger, starred in the Exercise Finder. Newest first.
   const getFavoriteExercises = () => clone(read(KEYS.favoriteExercises, []));
   // Adds the exercise, or removes it when it is already there. Only what a card shows is kept.
@@ -493,7 +516,7 @@
     getClients, getClient, saveClient, setArchived, deleteClient,
     getPrograms, getProgramOn, saveProgram, savePrograms,
     getTemplates, saveTemplate, deleteTemplate,
-    TAG_GROUPS, getTags, getLibrary, saveLibrary, getFavorites, toggleFavorite, getFavoriteExercises, toggleFavoriteExercise, getUse, countUse,
+    TAG_GROUPS, getTags, getLibrary, saveLibrary, getFavorites, toggleFavorite, getFavoriteExercises, toggleFavoriteExercise, getExercises, saveExercise, deleteExercise, restoreExercise, getKeptSearch, keepSearch, getUse, countUse,
     getCheckIns, getCheckIn, saveCheckIn, getMood, getNote, getWeight, getLoggedLoad, ateOtherwise, getKeptScore, keepScores,
     getMessages, addMessage, getReadAt, markRead,
     getInvites, getInviteHistory, addInvite, resendInvite, cancelInvite, restoreInvite,

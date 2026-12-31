@@ -3,10 +3,10 @@
 (() => {
   "use strict";
 
-  const { clone, newId, find, sameName, sameEmail, toKey, toDate, today, addDays, daysBetween, mondayOf, monday, SLOTS, DAY_TAGS, readReps, exercisesOf, isBlank, fitDays, checkables, planText, dayOne, fullEnd, endOf } = RIUP.utils;
+  const { clone, newId, find, afterPause, sameName, sameEmail, toKey, toDate, today, addDays, daysBetween, mondayOf, monday, SLOTS, DAY_TAGS, readReps, exercisesOf, isBlank, fitDays, checkables, planText, dayOne, fullEnd, endOf } = RIUP.utils;
   const {
     getCoach, getClients, getClient, saveClient, setArchived, deleteClient, getPrograms, getProgramOn, saveProgram, savePrograms, getTemplates, saveTemplate, deleteTemplate,
-    TAG_GROUPS, getTags, getLibrary, saveLibrary, getFavorites, toggleFavorite, getUse, countUse, getCheckIn, getMood, getNote, getWeight, getLoggedLoad, ateOtherwise, getKeptScore, keepScores,
+    TAG_GROUPS, getTags, getLibrary, saveLibrary, getFavorites, toggleFavorite, getExercises, saveExercise, deleteExercise, restoreExercise, getUse, countUse, getCheckIn, getMood, getNote, getWeight, getLoggedLoad, ateOtherwise, getKeptScore, keepScores,
     getMessages, addMessage, getReadAt, markRead, getInvites, getInviteHistory, addInvite, resendInvite, cancelInvite, restoreInvite, resetAll, onSaveError
   } = RIUP.data;
 
@@ -1293,7 +1293,7 @@
         const menu = (name, label, options) => `<select data-f="${name}" aria-label="${label}" title="${label}">${options}</select>`;
         const pick = (units, value) => units.map(([id, label]) => `<option value="${id}"${id === value ? " selected" : ""}>${label}</option>`).join("");
         const hintOf = (units, value) => units.find(([id]) => id === value)[2];
-        return `<li class="item-row exercises" data-id="${x?.id ?? newId()}"${x?.id ? "" : " data-new"}>
+        return `<li class="item-row exercises" data-id="${x?.id ?? newId()}"${x?.id ? "" : " data-new"}${x?.wgerId ? ` data-wger="${x.wgerId}"` : ""}>
           <button class="grip" type="button" data-grip aria-label="Reorder. Drag, or use the up and down arrow keys" title="Drag to reorder">${icon("grip")}</button>
           <span class="ex-mark"><input type="checkbox" data-pick aria-label="Select to group with other exercises" title="Select to group"><b class="ex-tag">${tag}</b></span>
           <div class="row-main">${text("exercise", x?.exercise, 60, "Exercise")}</div>
@@ -1429,7 +1429,7 @@
     const readOne = (el, inCircuit) => {
       const result = readRow(el, "exercises", inCircuit);
       if (result?.error) wrong(result.input, result.error);
-      return result?.item;
+      return result?.item && { ...result.item, ...(el.dataset.wger && { source: "wger", wgerId: Number(el.dataset.wger) }) };
     };
     box.querySelectorAll("[data-block]").forEach((part) => {
       const { block } = part.dataset;
@@ -1510,8 +1510,8 @@
   };
 
   // Everything that edits rows anywhere inside root: adding, removing, reordering, grouping, blocks and sessions.
-  // changed(input) runs after every edit.
-  const wireRows = (root, changed) => {
+  // changed(input) runs after every edit. pickExercise(list): asks which exercise to add, instead of adding an empty row.
+  const wireRows = (root, changed, pickExercise) => {
     const done = (focus) => {
       relabel(root);
       syncPicks();
@@ -1552,6 +1552,7 @@
         const kind = add.dataset.add;
         const list = kind !== "exercises" ? add.closest("section, form").querySelector(`[data-rows="${kind}"]`)
           : add.closest(".ex-group, [data-block]").querySelector("[data-rows]");
+        if (kind === "exercises" && pickExercise) return pickExercise(list);
         list.insertAdjacentHTML("beforeend", ROWS[kind].html());
         relabel(root);
         list.lastElementChild.querySelector({ exercises: '[data-f="exercise"]', meals: '[data-f="food"]' }[kind] ?? "[data-f]").focus();
@@ -1611,6 +1612,7 @@
     root.addEventListener("input", (e) => {
       if (e.target.matches("[data-pick]")) return syncPicks();
       if (e.target.matches('[data-f="unit"], [data-f="loadUnit"]')) syncUnit(e.target);
+      if (e.target.matches('[data-f="exercise"]')) delete e.target.closest(".item-row").dataset.wger; // a new name is another exercise
       if (e.target.matches("[data-name]")) syncTabs(e.target.closest(".col-body"));
       if (e.target.closest(".item-row, .group-head, [data-name]")) changed(e.target);
     });
@@ -1977,8 +1979,10 @@
           <div class="drawer-head"><h2 id="drawerTitle">Library</h2><button class="outline" id="newTemplate" type="button"></button><button class="icon-btn phone-only" id="drawerClose" type="button" aria-label="Close library"></button></div>
           <div class="search">${icon("search")}<input id="libSearch" type="search" placeholder="Search names, exercises, foods, tags" aria-label="Search the library" autocomplete="off"></div>
           <div class="segments small" id="sideTabs" role="group" aria-label="Library type"></div>
+          <div class="segments small" id="libSource" role="group" aria-label="Where to look for training"><button type="button" data-source="mine">My library</button><button type="button" data-source="database">Exercise database</button></div>
+          <p class="hint" id="libMessage" role="status" hidden></p>
           <div class="chips" id="libChips" role="group" aria-label="Filter by tag"></div>
-          <div class="lib-sort"><span class="hint">Drag to a day, or click to preview</span><select id="libSort" aria-label="Sort the library"><option value="recent">Recently used</option><option value="most">Most used</option><option value="name">A to Z</option></select></div>
+          <div class="lib-sort" id="libTools"><span class="hint">Drag to a day, or click to preview</span><select id="libSort" aria-label="Sort the library"><option value="recent">Recently used</option><option value="most">Most used</option><option value="name">A to Z</option></select></div>
           <div class="tpl-list" id="sideList"></div>
           <div class="menu" id="libMenu" popover><button type="button" data-tool="edit">Edit</button><button type="button" data-tool="duplicate">Duplicate</button><button type="button" data-tool="remove">Delete</button></div>
         </aside>
@@ -1988,12 +1992,13 @@
   function initPrograms({ fixed = null, changed } = {}) {
     $("planner").innerHTML = plannerHtml(!!fixed);
     const client = fixed;
+    const { make, findExercises, makeImage, makeThumb, makeDetails, makeCredit } = RIUP.exercises;
     const blankProgram = () => ({ name: "", weeks: 1, days: Array(7).fill(null) });
     let build = blankProgram(); // the program being built; it has weeks and weekdays but no dates
     let templateId = null;      // the template it was loaded from or last saved to
     let kept = "";              // what the build held when it was last saved, loaded or assigned
     let tab = "workouts";
-    let brush = null;      // what the next clicked days receive: { kind, id, name } or { kind: "copy", day, name }
+    let brush = null;      // what the next clicked days receive: { kind, id, name } or { kind: "copy", day, name }. For one exercise also: exercise
     let clipboard = null;  // last copied day, kept after the brush is put away
     let closed = new Set();
     let showEarlier = false; // finished weeks before the last two
@@ -2086,6 +2091,8 @@
       const taken = old.flatMap((w) => [w, ...w.exercises]);
       return [...old, ...freshIds(added, taken).map((w) => ({ ...w, exercises: freshIds(w.exercises, taken) }))];
     };
+    // An exercise ready to go on a day, with the same sets and reps as an empty row. The coach can change them there.
+    const prescribe = ({ name, wgerId }) => ({ id: newId(), exercise: name.slice(0, 60), sets: 3, reps: "10", unit: "reps", load: null, loadUnit: "lb", rest: null, note: "", block: "main", group: null, ...(wgerId && { source: "wger", wgerId }) });
     // A day with an item from the library or the clipboard added to it.
     const withItem = (old, item) => {
       const library = getLibrary();
@@ -2097,6 +2104,11 @@
         day.rest = false;
         day.sessions = day.sessions.length > 1 ? addSessions(day.sessions, added) : added;
       }
+      else if (item.kind === "exercise") {
+        day.rest = false;
+        if (!day.sessions.length) day.sessions.push({ id: newId(), name: "Session 1", exercises: [], groups: [] });
+        day.sessions.at(-1).exercises.push(prescribe(item.exercise));
+      }
       else if (item.kind === "meals") day.meals = addMeals(day.meals, clone(find(library.meals, item.id)));
       else day.tasks = addTasks(day.tasks, clone(find(library.tasks, item.id)));
       return day;
@@ -2105,6 +2117,7 @@
       if (locked()) return commit();
       // The day in the editor only changes through its draft.
       if (i === openDay) {
+        if (item.kind === "exercise") return addExercise(item.exercise);
         if (["workouts", "meals", "tasks"].includes(item.kind)) return addToEditor(item);
         const draft = readDraft();
         if (!draft) return false;
@@ -2116,6 +2129,21 @@
       if (["workouts", "meals", "tasks"].includes(item.kind)) countUse(item.id);
       return true;
     };
+    // Rows that were just added to the open day.
+    const showAdded = (added) => {
+      draftChanged();
+      added.forEach((el) => el.classList.add("added"));
+      added[0].scrollIntoView({ block: "nearest" });
+    };
+    // Puts one exercise in the open day: at the end of a list, or of the main block of the session that shows.
+    const addExercise = (exercise, list) => {
+      if (!isForm()) { mode = "plan"; render(); } // it was showing results
+      const rows = list?.isConnected ? list : $("dayEditor").querySelector('.session:not([hidden]) [data-block="main"] [data-rows]');
+      rows.insertAdjacentHTML("beforeend", ROWS.exercises.html(prescribe(exercise)));
+      relabel($("dayEditor"));
+      showAdded([rows.lastElementChild]);
+      return rows.lastElementChild;
+    };
     // Puts a copy of a library item in the matching column of the open day. Everything already typed there stays.
     const addToEditor = ({ kind, id }) => {
       const library = getLibrary();
@@ -2125,9 +2153,7 @@
       const box = $("dayEditor");
       const idsOf = (rows) => rows.map((el) => ({ id: el.dataset.id }));
       const show = (added) => {
-        draftChanged();
-        added.forEach((el) => el.classList.add("added"));
-        added[0].scrollIntoView({ block: "nearest" });
+        showAdded(added);
         countUse(id);
       };
       if (kind !== "workouts") {
@@ -2607,7 +2633,7 @@
     // Closing the tab, reloading and the back button only allow the browser's own warning.
     window.addEventListener("beforeunload", (e) => { if (dirty || unsaved()) e.preventDefault(); });
 
-    wireRows(weeksBox, draftChanged);
+    wireRows(weeksBox, draftChanged, pickExercise);
     // A field at the very edge of a column moves in a little, so its whole focus outline shows.
     weeksBox.addEventListener("focusin", (e) => {
       const column = e.target.closest(".col-body");
@@ -2990,6 +3016,10 @@
     const picked = { workouts: [], meals: [], tasks: [] }; // filter chips that are on, per tab
     let expanded = null; // id of the item showing its details
     let menuFor = null;  // id of the item whose "..." menu is open
+    let source = "mine"; // in the Workouts tab: "mine", or "database" for the exercise database
+    const database = { term: null, exercises: [], message: "", failed: false }; // the last search there
+    const offered = new Map(); // the single exercises in the list, by the id of their row
+    const inDatabase = () => tab === "workouts" && source === "database";
     const words = () => $("libSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const matches = (t, terms) => { const text = searchText(t); return terms.every((word) => text.includes(word)); };
 
@@ -3008,6 +3038,13 @@
       $("sideTabs").innerHTML = KINDS.map((k) => `<button type="button" data-tab="${k.id}" aria-pressed="${k.id === tab}" class="p-${k.pillar}">${icon(k.symbol)}${k.label}<span>${library[k.id].filter((t) => matches(t, terms)).length}</span></button>`).join("");
       $("libChips").innerHTML = groups.map((group) => (group.length ? `<div class="chips">${group.map((tag) => `<button class="chip" type="button" data-tag="${esc(tag)}" aria-pressed="${on.includes(tag)}">${esc(tag)}</button>`).join("")}</div>` : "")).join("") + '<button class="link" type="button" data-manage>Manage tags</button>';
       $("newTemplate").textContent = `New ${kind.one}`;
+      $("libSource").hidden = tab !== "workouts";
+      pressOnly($("libSource"), $("libSource").querySelector(`[data-source="${source}"]`));
+      $("libSearch").placeholder = inDatabase() ? "Search exercises, like squat" : "Search names, exercises, foods, tags";
+      $("libChips").hidden = $("libTools").hidden = inDatabase();
+      $("libMessage").hidden = !inDatabase();
+      offered.clear();
+      if (inDatabase()) return drawDatabase();
 
       const byName = (a, b) => a.name.localeCompare(b.name, "en", { numeric: true });
       const at = { recent: 1, most: 0 }[$("libSort").value];
@@ -3031,9 +3068,110 @@
       const others = found.filter((t) => !favorites.includes(t.id));
       const rest = tab === "workouts" && !on.length && terms.every((word) => "rest day".includes(word))
         ? row("rest", { id: "rest", name: "Rest day" }, "No training", '<p class="hint">Marks the day as rest and takes its workout away. Meals and tasks stay.</p>') : "";
+      const saved = tab === "workouts" && !on.length ? getExercises().filter((x) => { const text = [x.name, x.category, ...x.muscles].join(" ").toLowerCase(); return terms.every((word) => text.includes(word)); }) : [];
+      if (order === byName) saved.sort(byName);
       $("sideList").innerHTML = (starred.length ? `<h3>Favorites</h3>${rows(starred)}${others.length || rest ? `<h3>All ${kind.label.toLowerCase()}</h3>` : ""}` : "") + rest + rows(others)
-        + (found.length || rest ? "" : `<div class="no-match"><p><b>No matches</b></p><div class="actions"><button class="btn quiet" type="button" data-create>Create new</button>${on.length ? '<button class="link" type="button" data-clear>Clear filters</button>' : ""}</div></div>`);
+        + (found.length || rest || saved.length ? "" : `<div class="no-match"><p><b>No matches</b></p><div class="actions"><button class="btn quiet" type="button" data-create>Create new</button>${on.length ? '<button class="link" type="button" data-clear>Clear filters</button>' : ""}</div></div>`);
+      if (saved.length) $("sideList").append(make("h3", "", "Exercises"), ...saved.map((x) => exerciseRow(x.id, x, true)));
     }
+    // One exercise as a row: from the database, or saved from it.
+    function exerciseRow(id, exercise, isSaved) {
+      offered.set(id, exercise);
+      const open = expanded === id;
+      const el = make("div", `tpl exercise${open ? " open" : ""}${brush?.id === id ? " picked" : ""}`);
+      el.draggable = true;
+      Object.assign(el.dataset, { kind: "exercise", id, name: exercise.name });
+      const keep = isSaved ? `<button class="icon-btn" type="button" data-unsave aria-label="Remove ${esc(exercise.name)} from my library" title="Remove from my library">${icon("trash")}</button>`
+        : `<button class="outline" type="button" data-save title="Save to my library"${exercise.saved ? " disabled" : ""} aria-label="${exercise.saved ? `${esc(exercise.name)} is in my library` : `Save ${esc(exercise.name)} to my library`}">${exercise.saved ? "Saved" : "Save"}</button>`;
+      el.innerHTML = `<div class="tpl-row"><button class="tpl-main" type="button" aria-expanded="${open}"><span><b>${esc(exercise.name)}</b><small><span class="info-tag">${esc(exercise.category)}</span>${isSaved ? ' <span class="info-tag plain">From database</span>' : ""}</small></span></button>
+        ${keep}<button class="icon-btn tpl-add" type="button" data-quick aria-label="Add ${esc(exercise.name)} to a day" title="Add to the open day">${icon("plus")}</button></div>`;
+      el.querySelector(".tpl-main").prepend(makeThumb(exercise));
+      if (!open) return el;
+      const detail = make("div", "tpl-detail");
+      if (exercise.image) detail.append(makeImage(exercise, "exercise-image"));
+      detail.append(...makeDetails(exercise));
+      detail.insertAdjacentHTML("beforeend", `<button class="btn quiet wide" type="button" data-place>${addHtml()}</button>${isSaved || exercise.saved ? "" : '<button class="btn quiet wide" type="button" data-save>Save to my library</button>'}`);
+      el.append(detail);
+      return el;
+    }
+    function drawDatabase() {
+      const saved = new Set(getExercises().map((x) => x.wgerId));
+      $("libMessage").textContent = database.message;
+      $("sideList").replaceChildren(...database.exercises.map((x) => exerciseRow(`wger-${x.wgerId}`, { ...x, saved: saved.has(x.wgerId) })), ...(database.exercises.length ? [makeCredit()] : []));
+    }
+    // Looks up what is in the search box. The same text isn't looked up again, unless it failed.
+    const searchDatabase = async () => {
+      const term = $("libSearch").value.trim();
+      if (!inDatabase() || (term === database.term && !database.failed)) return;
+      Object.assign(database, { term, exercises: [], message: "Searching...", failed: false });
+      changeList();
+      const answer = await findExercises(term);
+      if (term !== database.term) return; // something else was typed meanwhile
+      Object.assign(database, { failed: false }, answer);
+      if (inDatabase()) changeList();
+    };
+    const searchSoon = afterPause(searchDatabase);
+
+    // "+ Add exercise" in the day editor: the coach's own exercises first, then the database. list: where the new row goes.
+    function pickExercise(list) {
+      const own = new Map(); // by name, so an exercise that is in many workouts shows once
+      const add = (name, about, exercise = { name }) => { const key = name.toLowerCase(); if (!own.has(key)) own.set(key, { about, exercise }); };
+      getExercises().forEach((x) => add(x.name, x.category, x));
+      getLibrary().workouts.forEach((w) => w.exercises.forEach((x) => add(x.exercise, w.name, { name: x.exercise, wgerId: x.wgerId })));
+      const choose = (exercise) => {
+        const row = addExercise(exercise, list);
+        queueMicrotask(() => row.querySelector(exercise.name ? '[data-f="sets"]' : '[data-f="exercise"]').focus()); // once the dialog has closed
+      };
+      openSheet({
+        title: "Add exercise", submit: "Add empty row",
+        body: `<div class="search">${icon("search")}<input id="pickSearch" type="search" maxlength="60" placeholder="Search exercises, like squat" aria-label="Search exercises" autocomplete="off"></div>
+          <div class="pick-results"><div data-own></div><section aria-labelledby="pickDatabase"><h3 id="pickDatabase">From exercise database</h3><p class="hint" role="status" data-says></p><div data-found></div></section></div>`,
+        setup: (form) => {
+          const [ownBox, says, found] = ["own", "says", "found"].map((name) => form.querySelector(`[data-${name}]`));
+          const input = $("pickSearch");
+          const option = (exercise, about) => {
+            const button = make("button", "pick-option");
+            button.type = "button";
+            const words = make("span", "");
+            words.append(make("b", "", exercise.name), make("small", "", about));
+            button.append(makeThumb(exercise), words);
+            button.addEventListener("click", () => { choose(exercise); form.closest("dialog").close(); });
+            return button;
+          };
+          const drawOwn = () => {
+            const terms = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+            const matching = [...own.values()].filter(({ exercise }) => terms.every((word) => exercise.name.toLowerCase().includes(word)));
+            ownBox.replaceChildren(make("h3", "", "My exercises"), ...(matching.length ? matching.slice(0, 20).map(({ exercise, about }) => option(exercise, about)) : [make("p", "hint", "None of your exercises match.")]));
+            form.querySelector('[type="submit"]').textContent = input.value.trim() ? `Add "${input.value.trim()}" as typed` : "Add empty row";
+          };
+          let asked = null;
+          const look = async () => {
+            const term = input.value.trim();
+            if (!form.isConnected) return;
+            asked = term;
+            found.replaceChildren();
+            says.textContent = "Searching...";
+            const { exercises, message } = await findExercises(term);
+            if (asked !== term) return; // something else was typed meanwhile
+            says.textContent = message;
+            found.replaceChildren(...exercises.map((x) => option(x, x.category)), ...(exercises.length ? [makeCredit()] : []));
+          };
+          const lookSoon = afterPause(look);
+          input.addEventListener("input", () => { drawOwn(); lookSoon(); });
+          drawOwn();
+          look();
+        },
+        onSubmit: () => {
+          const name = $("pickSearch").value.trim();
+          if (name) return choose(own.get(name.toLowerCase())?.exercise ?? { name });
+          list.insertAdjacentHTML("beforeend", ROWS.exercises.html()); // an empty row only counts once it is filled in
+          relabel($("dayEditor"));
+          const row = list.lastElementChild;
+          queueMicrotask(() => row.querySelector('[data-f="exercise"]').focus());
+        }
+      });
+    }
+
     // The library is always on screen, except on a phone, where the Library button opens it over the page.
     const setDrawer = (open) => {
       $("drawer").classList.toggle("open", open);
@@ -3046,12 +3184,20 @@
     $("drawerClose").addEventListener("click", () => { setDrawer(false); $("drawerToggle").focus({ preventScroll: true }); });
     $("newTemplate").addEventListener("click", () => tools.edit(tab, null));
 
-    const itemOf = (el) => ({ kind: el.dataset.kind, id: el.dataset.id, name: el.dataset.name });
+    const itemOf = (el) => ({ kind: el.dataset.kind, id: el.dataset.id, name: el.dataset.name, exercise: offered.get(el.dataset.id) });
+    $("libSource").addEventListener("click", (e) => {
+      const button = e.target.closest("button");
+      if (!button) return;
+      source = button.dataset.source;
+      changeList();
+      searchDatabase();
+    });
     $("sideTabs").addEventListener("click", (e) => {
       const button = e.target.closest("button");
       if (!button) return;
       tab = button.dataset.tab;
       changeList();
+      searchDatabase(); // the text may have changed in another tab
       $("sideTabs").querySelector(`[data-tab="${tab}"]`).focus();
     });
     const rowOf = (id) => $("sideList").querySelector(`.tpl[data-id="${id}"]`);
@@ -3061,14 +3207,16 @@
       rowOf(id)?.querySelector(control)?.focus({ preventScroll: true });
     };
     const changeList = () => { renderLibrary(); $("sideList").scrollTop = 0; };
-    $("libSearch").addEventListener("input", changeList);
+    const searched = () => { if (!inDatabase()) changeList(); else if ($("libSearch").value.trim()) searchSoon(); else searchDatabase(); };
+    $("libSearch").addEventListener("input", searched);
     // Escape clears the search first, before it closes the day or puts away what's being placed.
     $("libSearch").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") searchDatabase(); // right away
       if (e.key !== "Escape" || !e.target.value) return;
       e.preventDefault();
       e.stopPropagation();
       e.target.value = "";
-      changeList();
+      searched();
     });
     $("libSort").addEventListener("change", changeList);
     $("libChips").addEventListener("click", (e) => {
@@ -3096,6 +3244,19 @@
       const { id } = el.dataset;
       if (e.target.closest("[data-more]")) { menuFor = id; return; } // the button itself opens the menu
       if (e.target.closest("[data-place], [data-quick]")) return addItem(itemOf(el), e.target.closest("[data-place]") ? "[data-place]" : "[data-quick]");
+      if (e.target.closest("[data-save]")) {
+        if (!saveExercise(offered.get(id))) return;
+        toast(`${el.dataset.name} saved to My library`);
+        return redraw(id, ".tpl-main");
+      }
+      if (e.target.closest("[data-unsave]")) {
+        const index = getExercises().findIndex((x) => x.id === id);
+        const exercise = getExercises()[index];
+        if (!exercise || !deleteExercise(id)) return renderLibrary();
+        renderLibrary();
+        $("libSearch").focus({ preventScroll: true }); // its row is gone
+        return toast(`${exercise.name} removed from My library`, () => { restoreExercise(exercise, index); renderLibrary(); });
+      }
       if (e.target.closest("[data-star]")) {
         toggleFavorite(id);
         return redraw(id, "[data-star]");
@@ -3131,7 +3292,7 @@
       e.dataTransfer.setData("text/plain", dragging.name);
       weeksBox.dataset.dragging = dragging.kind; // lights up the column that takes it
     });
-    const COLUMN = { workouts: ".training", rest: ".training", meals: ".nutrition", tasks: ".col.tasks" };
+    const COLUMN = { workouts: ".training", exercise: ".training", rest: ".training", meals: ".nutrition", tasks: ".col.tasks" };
     // Where a dragged item can go: any day, or its own column of the open day.
     const dropAt = (e) => (dragging ? e.target.closest(".day:not(.after)") ?? e.target.closest(".form .col")?.closest(COLUMN[dragging.kind]) : null);
     const clearOver = () => weeksBox.querySelectorAll(".over").forEach((el) => el.classList.remove("over"));

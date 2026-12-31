@@ -10,6 +10,12 @@ window.RIUP = {};
   const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
   const sameEmail = (a, b) => a.toLowerCase() === b.toLowerCase();
 
+  // Runs go once nobody has asked for it again for a moment, such as after typing.
+  const afterPause = (go, wait = 450) => {
+    let timer;
+    return () => { clearTimeout(timer); timer = setTimeout(go, wait); };
+  };
+
   /* ----- Dates ----- */
 
   // Days are local "YYYY-MM-DD" strings, so they roll over at the user's midnight.
@@ -87,7 +93,7 @@ window.RIUP = {};
   const endOf = (p) => (p.end && p.end < fullEnd(p) ? p.end : fullEnd(p));
 
   RIUP.utils = {
-    clone, newId, find, sameName, sameEmail, toKey, toDate, today, addDays, daysBetween, mondayOf, monday, rand,
+    clone, newId, find, afterPause, sameName, sameEmail, toKey, toDate, today, addDays, daysBetween, mondayOf, monday, rand,
     SLOTS, DAY_TAGS, readReps, asExercise, asWorkout, exercisesOf, isBlank, fitDays, childrenOf, allIn, originOf, checkables, planText,
     dayOne, fullEnd, endOf
   };
