@@ -14,7 +14,7 @@
 
   const KEYS = {
     schema: "riup.schema", clients: "riup.clients", programs: "riup.programs", templates: "riup.starters", library: "riup.library", checkIns: "riup.checkIns",
-    messages: "riup.messages", read: "riup.read", invites: "riup.invites", inviteHistory: "riup.inviteHistory", tags: "riup.tags", favorites: "riup.favorites", use: "riup.use"
+    messages: "riup.messages", read: "riup.read", invites: "riup.invites", inviteHistory: "riup.inviteHistory", tags: "riup.tags", favorites: "riup.favorites", favoriteExercises: "riup.favoriteExercises", use: "riup.use"
   };
   const SCHEMA = 2; // goes up when the shape of saved data changes, with a step in upgrade() below
 
@@ -290,6 +290,14 @@
     const list = getFavorites();
     return write(KEYS.favorites, list.includes(itemId) ? list.filter((id) => id !== itemId) : [...list, itemId]);
   };
+  // Exercises from wger, starred in the Exercise Finder. Newest first.
+  const getFavoriteExercises = () => clone(read(KEYS.favoriteExercises, []));
+  // Adds the exercise, or removes it when it is already there. Only what a card shows is kept.
+  const toggleFavoriteExercise = ({ wgerId, name, category, image }) => {
+    const list = read(KEYS.favoriteExercises, []);
+    const others = list.filter((f) => f.wgerId !== wgerId);
+    return write(KEYS.favoriteExercises, others.length < list.length ? others : [stamp({ id: newId(), coachId: sample.coach.id, wgerId, name, category, image }), ...list]);
+  };
   // Per library item: [times used, when it was last used]
   const getUse = () => ({ ...Object.fromEntries(Object.entries(sample.use).map(([id, [times, days]]) => [id, [times, Date.now() - (days + .2) * 864e5]])), ...read(KEYS.use, {}) });
   const countUse = (itemId) => writeIn(KEYS.use, itemId, [(getUse()[itemId]?.[0] ?? 0) + 1, Date.now()]);
@@ -485,7 +493,7 @@
     getClients, getClient, saveClient, setArchived, deleteClient,
     getPrograms, getProgramOn, saveProgram, savePrograms,
     getTemplates, saveTemplate, deleteTemplate,
-    TAG_GROUPS, getTags, getLibrary, saveLibrary, getFavorites, toggleFavorite, getUse, countUse,
+    TAG_GROUPS, getTags, getLibrary, saveLibrary, getFavorites, toggleFavorite, getFavoriteExercises, toggleFavoriteExercise, getUse, countUse,
     getCheckIns, getCheckIn, saveCheckIn, getMood, getNote, getWeight, getLoggedLoad, ateOtherwise, getKeptScore, keepScores,
     getMessages, addMessage, getReadAt, markRead,
     getInvites, getInviteHistory, addInvite, resendInvite, cancelInvite, restoreInvite,

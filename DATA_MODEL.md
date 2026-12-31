@@ -35,6 +35,7 @@ coach
 │   └── message ....... message.clientId
 ├── template .......... template.coachId; same weeks and days as a program, without dates
 ├── library ........... workouts, meal plans and task lists to build days with
+├── favorite exercise . favorite.coachId, favorite.wgerId (at wger, outside the app)
 └── invite ............ invite.coachId, invite.templateId
 ```
 
@@ -121,6 +122,17 @@ What is prescribed. What was really done goes in the check-in.
 ### Library item
 `getLibrary`, `saveLibrary`. Written by the coach app. Three kinds, each with `name` and `tags`:
 **workouts** (`exercises`, `groups`), **meals** (`items`), **tasks** (`tasks`).
+
+### Favorite exercise
+`getFavoriteExercises`, `toggleFavoriteExercise`. Written by the coach app, on the Exercise Finder page. An exercise starred from wger, the outside exercise database. It is not linked to the exercises in programs.
+
+| Field | Meaning |
+|---|---|
+| `coachId` | Whose favorite it is |
+| `wgerId` | The exercise's number at wger. A coach has each one at most once |
+| `name`, `category`, `image` | Copied from wger, so the card shows without a request. `image` is a web address, or empty |
+
+Description and muscles are not saved. `getExercise` in `js/api.js` fetches them.
 
 ### Check-in
 `getCheckIns`, `getCheckIn`, `saveCheckIn`. **The client app will write this.** One per client per day. Its id is `checkin-<clientId>-<date>`, so both apps always mean the same one.

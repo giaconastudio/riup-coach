@@ -21,8 +21,9 @@ It will grow into a coach app and a client app that share one backend and databa
 | `js/utils.js` | Helpers without data: ids, dates, the shape of a program |
 | `js/sample-data.js` | Demo clients, library and results. Only `js/data.js` uses it |
 | `js/data.js` | Reads and saves everything |
-| `js/api.js` | Calls to outside services. None yet |
-| `js/main.js` | Draws every page and handles clicks |
+| `js/api.js` | Calls to outside services: exercise search at wger |
+| `js/main.js` | The side menu on every page, and the five main pages |
+| `js/exercise-finder.js` | The Exercise Finder page |
 | `css/styles.css` | All styling |
 
 Pages load the scripts in that order.
@@ -31,5 +32,5 @@ Pages load the scripts in that order.
 
 - Functions that save return `false` when the browser refuses. Check it, and keep what the person typed.
 - To see whether two plans are the same, use `planText`. Comparing them as JSON fails, because copies have their own ids and dates.
-- The side menu and top bar are still repeated in all five HTML files. Change them in all five, or move them into one place first.
+- The side menu and top bar are still repeated in all six HTML files. Change them in all six, or move them into one place first.
 - Test with fresh data (Reset sample data) and with data that was already saved.

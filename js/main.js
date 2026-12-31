@@ -3371,5 +3371,5 @@
 
   onSaveError(() => toast("Couldn't save. This browser's storage is full or blocked."));
   initShell();
-  ({ dashboard: initDashboard, client: initClient, programs: initPrograms, messages: initMessages, invite: initInvite })[document.body.dataset.page]();
+  ({ dashboard: initDashboard, client: initClient, programs: initPrograms, messages: initMessages, invite: initInvite })[document.body.dataset.page]?.(); // a page with a script of its own only needs the shell
 })();

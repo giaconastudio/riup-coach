@@ -1,13 +1,54 @@
 /* The only file that talks to other services over the internet. Pages call RIUP.api and never use fetch directly.
-
-   There are no such calls yet: searching for exercises, meals and tasks looks through the coach's own library in js/data.js.
-   When one is added, it goes here as one clear function that returns plain data in the shapes of DATA_MODEL.md, for example:
-
-     const searchExercises = async (text) => [{ exercise: "Back squat" }]
+   Each function returns plain data in the shapes of DATA_MODEL.md, and throws an error when the request fails.
 
    Keep secret keys out of this file: everyone who opens the app can read it. Calls that need one go through the backend. */
 (() => {
   "use strict";
 
-  RIUP.api = {};
+  // Asks for a web address and returns the JSON it answers with.
+  const getJson = async (url) => {
+    const response = await fetch(url, { signal: AbortSignal.timeout(20000) }); // give up after 20 seconds
+    if (!response.ok) throw new Error(`Request failed with status ${response.status}: ${url}`); // fetch doesn't do this itself
+    return response.json();
+  };
+
+  /* ----- wger: a free exercise database. All its addresses: https://wger.de/api/v2/schema/ui/ ----- */
+
+  const WGER = "https://wger.de/api/v2";
+  const ENGLISH = 2; // wger's number for English
+  const MOST = 100;  // the most results to ask for at once
+
+  // wger descriptions are HTML. This keeps only the text, so nothing in them can run on our page.
+  const htmlToText = (html) => {
+    const lines = html.replace(/<\/(p|li)>|<br\s*\/?>/gi, "$&\n");
+    const text = new DOMParser().parseFromString(lines, "text/html").body.textContent;
+    return text.replace(/\s*\n\s*/g, "\n").trim();
+  };
+  const muscleNames = (muscles) => muscles.map((muscle) => muscle.name_en || muscle.name);
+
+  // Turns one wger exercise into the few fields we use.
+  const asExercise = (info) => {
+    const english = info.translations.find((t) => t.language === ENGLISH) ?? info.translations[0];
+    const picture = info.images.find((image) => image.is_main) ?? info.images[0];
+    return {
+      wgerId: info.id,
+      name: english?.name ?? "Unnamed exercise",
+      category: info.category?.name ?? "",
+      image: picture?.thumbnails?.medium ?? picture?.image ?? "",
+      description: htmlToText(english?.description ?? ""),
+      muscles: muscleNames(info.muscles),
+      otherMuscles: muscleNames(info.muscles_secondary)
+    };
+  };
+
+  // Exercises whose name matches the text. total can be more than the number of exercises returned.
+  const searchExercises = async (text) => {
+    const query = new URLSearchParams({ name__search: text, language__code: "en", limit: MOST });
+    const data = await getJson(`${WGER}/exerciseinfo/?${query}`);
+    return { total: data.count, exercises: data.results.map(asExercise) };
+  };
+  // One exercise, by its wger number.
+  const getExercise = async (wgerId) => asExercise(await getJson(`${WGER}/exerciseinfo/${wgerId}/`));
+
+  RIUP.api = { searchExercises, getExercise };
 })();
