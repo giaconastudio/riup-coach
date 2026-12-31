@@ -33,7 +33,7 @@
   const makeImage = (exercise, className) => {
     const image = make("img", className);
     image.src = exercise.image;
-    image.alt = "";
+    image.alt = `${exercise.name} demonstration`;
     image.draggable = false; // so dragging a row doesn't drag just its picture
     image.addEventListener("error", () => image.remove());
     return image;

@@ -13,6 +13,8 @@ It will grow into a coach app and a client app that share one backend and databa
 5. **Shared CSS lives in `css/styles.css`.** Colors come from the variables at the top of that file. No color codes elsewhere, and no `<style>` blocks in pages.
    - **Core colors:** `--background`, `--text`, `--accent` (yellow), `--success` (green), `--amber` and `--error` (red). Any other color must be a lighter or darker shade of one of these, set as a variable in the same block.
    - **Light and dark mode:** the first block is dark, the second is light. Check every change in both. Use `--accent` only for solid yellow, with `--ink` for the text on it. Decoration, selected borders and dots are bright yellow in both modes. Only yellow text that has to be readable, such as links, uses `--accent-text`, which is a deep gold in light mode. Small yellow shapes get an edge of `--accent-edge`. Text on blue, red or a pillar color uses `--on-color`.
+   - **Focus:** what the keyboard is on gets a 2px outline of `--focus`, 2px outside it: yellow in dark mode, deep gold in light mode. It goes inside (`outline-offset: -2px`) only where a scrolling box would cut it off. Never remove it without a replacement.
+   - **Red text** uses `--error-light`, because `--error` is hard to read on cards. `--error` is for bars, borders and solid red.
    - **Progress:** bars and dots that show how good a score is are colored by value: below 60% `--error`, 60 to 79% `--amber`, 80% and up `--success`, on a gray track. Use `levelOf` in `js/main.js`. The limits, `LOW_BELOW` and `GOOD_FROM`, are only there, and At risk uses the same one. Sparkline lines stay gray. Bars for one pillar keep the pillar color, and time passed stays blue.
    - **Exceptions:** the pillar colors (`--training`, `--nutrition`, `--tasks`) and `--blue` are only for charts, tags and pillar labels. Never use them for links, buttons, dates or borders.
 6. **No duplicate code across pages.** Look for an existing function or class first. Share it when a second place needs it.
@@ -28,11 +30,18 @@ It will grow into a coach app and a client app that share one backend and databa
 | `js/theme.js` | Light or dark mode, before the page is drawn |
 | `js/api.js` | Calls to outside services: exercise search at wger |
 | `js/exercises.js` | Shared parts for the exercise database: search messages, thumbnails, details. Only on pages that use it |
-| `js/main.js` | The side menu on every page, and the five main pages |
+| `js/main.js` | The side menu and footer on every page, and the five main pages |
 | `js/exercise-finder.js` | The Exercise Finder page |
 | `css/styles.css` | All styling |
 
 Pages load the scripts in that order: the first four in the `<head>`, the rest at the end of the page.
+
+## Accessibility
+
+- Every page has a `header` with the side menu (`nav`), a `main` and a `footer`, and one `h1`. Headings go down one level at a time. `initShell` in `js/main.js` adds the footer.
+- Pictures: exercises are "Bench Press demonstration", clients are "Photo of Maya Torres". Icons get `aria-hidden="true"`.
+- Text has a contrast of at least 4.5 to 1 in both modes, also on hover.
+- Everything you can click is a real button, link or field. Dialogs open with `showModal()`, keep Tab inside, close with Escape and put you back where you were.
 
 ## Good to know
 

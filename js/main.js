@@ -16,7 +16,7 @@
   const esc = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const firstName = (client) => client.name.split(" ")[0];
   // Only clients with a photo get a picture. Without one, nothing takes its place.
-  const avatar = (client) => (client.photo ? `<img class="avatar" src="${esc(client.photo)}" alt="">` : "");
+  const avatar = (client) => (client.photo ? `<img class="avatar" src="${esc(client.photo)}" alt="Photo of ${esc(client.name)}">` : "");
   // A photo that can't be loaded is removed, so it doesn't leave a broken image behind.
   document.addEventListener("error", (e) => { if (e.target.matches?.("img.avatar")) e.target.remove(); }, true);
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -166,7 +166,7 @@
   const planHtml = (sessions) => sessions.map((w) => {
     const blocks = layoutOf(w);
     const item = ({ x, tag }, group) => `<li><span>${tag ? `<b class="ex-tag">${tag}</b> ` : ""}${esc(x.exercise)}</span><span>${esc(exerciseText(x, group))}</span>${x.note ? `<small>${esc(x.note)}</small>` : ""}</li>`;
-    return `<div class="plan">${sessions.length > 1 ? `<h4>${esc(w.name)}</h4>` : ""}${blocks.map((b) => `<div>${hasBlocks(blocks) ? `<h5>${b.label}</h5>` : ""}<ul>${b.entries.map((e) => (e.group ? `<li class="bracket"><b>${groupText(e.group)}</b><ul>${e.items.map((i) => item(i, e.group)).join("")}</ul></li>` : item(e))).join("")}</ul></div>`).join("")}</div>`;
+    return `<div class="plan">${sessions.length > 1 ? `<h4>${esc(w.name)}</h4>` : ""}${blocks.map((b) => `<div>${hasBlocks(blocks) ? `<h3>${b.label}</h3>` : ""}<ul>${b.entries.map((e) => (e.group ? `<li class="bracket"><b>${groupText(e.group)}</b><ul>${e.items.map((i) => item(i, e.group)).join("")}</ul></li>` : item(e))).join("")}</ul></div>`).join("")}</div>`;
   }).join("");
   const sessionsName = (sessions) => (sessions.length > 1 ? `${sessions.length} sessions` : sessions[0]?.name);
 
@@ -340,13 +340,15 @@
 
   /* ================= Shared interface ================= */
 
-  let toastBox, toastTimer;
+  let toastBox, toastTimer, toastFrom;
   function toast(message, undo) {
     if (!toastBox) {
       toastBox = document.createElement("div");
       toastBox.className = "toast";
       toastBox.popover = "manual"; // top layer, so it also shows over an open dialog
       toastBox.setAttribute("role", "status");
+      toastBox.addEventListener("focusin", (e) => { clearTimeout(toastTimer); toastFrom = e.relatedTarget ?? toastFrom; }); // stays while the keyboard is on Undo
+      toastBox.addEventListener("focusout", () => { toastTimer = setTimeout(() => toastBox.hidePopover(), 4000); });
       document.body.append(toastBox);
     }
     const hide = () => { if (toastBox.matches(":popover-open")) toastBox.hidePopover(); };
@@ -354,7 +356,12 @@
     hide();
     toastBox.showPopover();
     toastBox.innerHTML = `<span>${esc(message)}</span>${undo ? '<button type="button">Undo</button>' : ""}`;
-    toastBox.querySelector("button")?.addEventListener("click", () => { hide(); undo(); });
+    toastBox.querySelector("button")?.addEventListener("click", () => {
+      const inToast = toastBox.contains(document.activeElement);
+      hide();
+      undo();
+      if (inToast) (toastFrom?.isConnected ? toastFrom : $("main")).focus({ preventScroll: true });
+    });
     toastTimer = setTimeout(hide, undo ? 8000 : 4000);
   }
 
@@ -377,7 +384,15 @@
     document.body.append(dialog);
     const form = dialog.querySelector("form");
     dialog.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) dialog.close(); });
-    dialog.addEventListener("close", () => dialog.remove());
+    const opener = document.activeElement;
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      if (document.activeElement !== document.body) return; // the browser already went back to the button that opened this
+      // Saving redrew that button, so look for the new one.
+      const label = opener.getAttribute("aria-label");
+      const again = opener.isConnected ? opener : opener.id ? $(opener.id) : label && document.querySelector(`[aria-label="${CSS.escape(label)}"]`);
+      (again || $("main")).focus({ preventScroll: true });
+    });
     form.addEventListener("input", (e) => {
       if (!e.target.hasAttribute("aria-invalid")) return;
       e.target.removeAttribute("aria-invalid");
@@ -578,7 +593,19 @@
   // The same width as the phone styles at the end of css/styles.css
   const PHONE = "(max-width: 768px)";
 
+  // Tab goes round inside an open dialog, instead of on to the browser's own buttons.
+  const keepInDialog = (e) => {
+    const dialog = [...document.querySelectorAll("dialog:modal")].at(-1); // one dialog can open over another
+    if (e.key !== "Tab" || !dialog) return;
+    const items = [...dialog.querySelectorAll('a[href], button, input, select, textarea, [tabindex="0"]')].filter((el) => !el.disabled && el.checkVisibility({ visibilityProperty: true }));
+    if (document.activeElement !== items.at(e.shiftKey ? 0 : -1)) return;
+    e.preventDefault();
+    items.at(e.shiftKey ? -1 : 0).focus();
+  };
+
   function initShell() {
+    document.querySelector(".shell").insertAdjacentHTML("beforeend", `<footer class="site-footer hint"><p>Exercise data and pictures from <a href="https://wger.de" target="_blank" rel="noopener">wger.de</a> and its community, shared under Creative Commons licenses.</p><p>RIUP Coach prototype</p></footer>`);
+    document.addEventListener("keydown", keepInDialog);
     showUnread();
     window.addEventListener("storage", showUnread);
     document.addEventListener("keydown", menuKeys);
@@ -1097,7 +1124,7 @@
           ${faceOnly(d.mood)}
           <span class="ci-weight">${d.weight === null ? "" : pounds(d.weight)}</span>`}
           ${flagHtml(d)}
-        </button>${d.note ? `<p class="ci-note">"${esc(d.note)}"</p>` : ""}${open ? dayDetail(d) : ""}</li>`;
+        </button>${d.note ? `<p class="ci-note">"${esc(d.note)}"</p>` : ""}${open ? `<h3 class="visually-hidden">Results for ${dayDate(d.date)}</h3>${dayDetail(d)}` : ""}</li>`;
     };
     // One week of check-ins. Its numbers cover the whole week, whatever the filter shows.
     const weekGroup = (group) => {
@@ -1109,12 +1136,12 @@
       const mood = usualMood(days);
       const start = addDays(program.start, (week - 1) * 7);
       return `<li class="ci-week${open ? " open" : ""}" data-week="${group.key}">
-        <button class="ci-week-head" type="button" aria-expanded="${open}">${icon("chevron")}
+        <h2><button class="ci-week-head" type="button" aria-expanded="${open}">${icon("chevron")}
           <span class="ci-title"><b>Week ${week}</b> \u00b7 ${between(start, addDays(start, 6))}</span>
           <strong class="ci-score">${percent(avg.overall)}</strong>
           <span class="ci-pillars">${PILLARS.map((x) => pillarBar(x, avg[x[0]], false)).join("")}</span>
           <span class="mood-cell" title="Most common mood">${face(mood)}<span class="ci-mood">${mood.label}</span></span>
-          <span class="ci-weight" title="Weight change this week">${change === null ? "" : `${change > 0 ? "+" : ""}${change.toFixed(1)} lb`}</span></button>
+          <span class="ci-weight" title="Weight change this week">${change === null ? "" : `${change > 0 ? "+" : ""}${change.toFixed(1)} lb`}</span></button></h2>
         ${open ? `<ul class="checkins">${group.shown.map(dayRow).join("")}</ul>` : ""}</li>`;
     };
 
@@ -1197,7 +1224,7 @@
       if (hit(".ci-week-head")) {
         const key = hit(".ci-week").dataset.week;
         if (!openWeeks.delete(key)) openWeeks.add(key);
-        return redraw(`[data-week="${key}"] > button`);
+        return redraw(`[data-week="${key}"] .ci-week-head`);
       }
       const date = hit(".checkin > button")?.parentElement.dataset.date;
       if (!date) return;
@@ -3015,6 +3042,7 @@
         const template = find(getTemplates(), templateId);
         if (!template || !deleteTemplate(template.id)) return render();
         start(null);
+        $("loadTemplate").focus(); // this button is gone
         toast(`${template.name} deleted`, () => leave(() => { saveTemplate(template); start(template); }));
       }));
 
@@ -3357,6 +3385,7 @@
       const template = find(getLibrary()[tab], menuFor);
       if (template) tools[tool](tab, template);
       else renderLibrary(); // deleted in another tab
+      if (document.activeElement === document.body) (rowOf(menuFor)?.querySelector("[data-more]") ?? $("libSearch")).focus({ preventScroll: true }); // the list was redrawn
     });
     $("sideList").addEventListener("dragstart", (e) => {
       const el = e.target.closest(".tpl");
