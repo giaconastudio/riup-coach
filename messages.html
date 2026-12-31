@@ -9,33 +9,32 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@400;500;600;700&family=Permanent+Marker&display=swap">
   <link rel="stylesheet" href="css/styles.css">
+  <script src="js/utils.js"></script>
+  <script src="js/sample-data.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/theme.js"></script>
 </head>
 <body data-page="messages">
   <a class="skip" href="#main">Skip to content</a>
   <div class="shell">
     <aside class="sidebar">
       <a class="brand" href="index.html" aria-label="RIUP, go to dashboard">RIUP</a>
-      <nav aria-label="Main">
-        <ul class="nav">
-          <li><a href="index.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13a8 8 0 1 1 16 0c0 2-.6 3.700-1.600 5H5.600C4.600 16.700 4 15 4 13zM12 13l3.500-4"/></svg><span>Dashboard</span></a></li>
-          <li><a href="programs.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span>Programming</span></a></li>
-          <li><a href="messages.html" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4a2 2 0 0 1-2-2z"/></svg><span>Messages</span></a></li>
-          <li><a href="invite.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h7M3 7l8.500 6L20 7M18 15v6M15 18h6"/></svg><span>Invite</span></a></li>
-        </ul>
-      </nav>
-      <details class="coach coach-side">
-        <summary><span class="coach-name">Coach Sam</span></summary>
-        <div class="coach-menu"><button type="button" data-reset>Reset sample data</button></div>
-      </details>
+      <button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div class="side-menu" id="menu">
+        <nav aria-label="Main">
+          <ul class="nav">
+            <li><a href="index.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13a8 8 0 1 1 16 0c0 2-.6 3.700-1.600 5H5.600C4.600 16.700 4 15 4 13zM12 13l3.500-4"/></svg><span>Dashboard</span></a></li>
+            <li><a href="programs.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span>Programming</span></a></li>
+            <li><a href="messages.html" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4a2 2 0 0 1-2-2z"/></svg><span>Messages</span></a></li>
+            <li><a href="invite.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h7M3 7l8.500 6L20 7M18 15v6M15 18h6"/></svg><span>Invite</span></a></li>
+          </ul>
+        </nav>
+        <details class="coach">
+          <summary><span class="coach-name">Coach Sam</span></summary>
+          <div class="coach-menu"><button type="button" data-reset>Reset sample data</button></div>
+        </details>
+      </div>
     </aside>
-
-    <header class="topbar">
-      <a class="brand" href="index.html" aria-label="RIUP, go to dashboard">RIUP</a>
-      <details class="coach coach-top">
-        <summary><span class="coach-name">Coach Sam</span></summary>
-        <div class="coach-menu"><button type="button" data-reset>Reset sample data</button></div>
-      </details>
-    </header>
 
     <main id="main" tabindex="-1">
       <h1 class="visually-hidden">Messages</h1>
@@ -45,9 +44,6 @@
       </div>
     </main>
   </div>
-  <script src="js/utils.js"></script>
-  <script src="js/sample-data.js"></script>
-  <script src="js/data.js"></script>
   <script src="js/api.js"></script>
   <script src="js/main.js"></script>
 </body>

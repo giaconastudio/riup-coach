@@ -14,7 +14,7 @@
 
   const KEYS = {
     schema: "riup.schema", clients: "riup.clients", programs: "riup.programs", templates: "riup.starters", library: "riup.library", checkIns: "riup.checkIns",
-    messages: "riup.messages", read: "riup.read", invites: "riup.invites", inviteHistory: "riup.inviteHistory", tags: "riup.tags", favorites: "riup.favorites", favoriteExercises: "riup.favoriteExercises", exercises: "riup.exercises", use: "riup.use"
+    messages: "riup.messages", read: "riup.read", invites: "riup.invites", inviteHistory: "riup.inviteHistory", tags: "riup.tags", favorites: "riup.favorites", favoriteExercises: "riup.favoriteExercises", exercises: "riup.exercises", use: "riup.use", theme: "riup.theme"
   };
   const SCHEMA = 2; // goes up when the shape of saved data changes, with a step in upgrade() below
 
@@ -407,7 +407,12 @@
 
   /* ================= Everything ================= */
 
-  const resetAll = () => Object.keys(localStorage).filter((key) => key.startsWith("riup.")).forEach((key) => localStorage.removeItem(key));
+  // Light or dark mode: "light", "dark", or null when the coach hasn't picked one.
+  const getTheme = () => { const theme = read(KEYS.theme, null); return ["light", "dark"].includes(theme) ? theme : null; };
+  const saveTheme = (theme) => write(KEYS.theme, theme);
+
+  // Keeps light or dark mode, which says nothing about clients.
+  const resetAll = () => Object.keys(localStorage).filter((key) => key.startsWith("riup.") && key !== KEYS.theme).forEach((key) => localStorage.removeItem(key));
 
   /* Brings data saved by an earlier version of the app up to date, once.
      Version 1 had no version number, copies that shared their ids, and check-offs, moods, scores and client details each in a place of their own. */
@@ -520,6 +525,6 @@
     getCheckIns, getCheckIn, saveCheckIn, getMood, getNote, getWeight, getLoggedLoad, ateOtherwise, getKeptScore, keepScores,
     getMessages, addMessage, getReadAt, markRead,
     getInvites, getInviteHistory, addInvite, resendInvite, cancelInvite, restoreInvite,
-    resetAll
+    getTheme, saveTheme, resetAll
   };
 })();

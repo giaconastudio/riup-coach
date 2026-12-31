@@ -187,6 +187,8 @@ Accepting one doesn't work yet. It should create the client, and put a `clientId
 ## Settings, not records
 Small preferences of the coach, without ids or dates of their own: favorite library items, own tags per kind, how often each item was used, and when each conversation was last read. In a database they get a coach id.
 
+Light or dark mode (`getTheme`, `saveTheme`) is `light`, `dark`, or missing when the coach follows the computer's setting. It belongs to the device, so it can stay in the browser. "Reset sample data" keeps it.
+
 The last 20 searches in the exercise database are kept in sessionStorage until the browser tab closes, so the same search isn't sent twice. They are not records and don't move to a database.
 
 ## Where it is saved now

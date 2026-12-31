@@ -51,7 +51,9 @@
     star: "M12 4l2.500 5.200 5.700.7-4.200 3.900 1.100 5.700-5.100-2.800-5.100 2.800 1.100-5.700-4.200-3.900 5.700-.7z",
     more: "M5 12h.1M12 12h.1M19 12h.1",
     flag: "M6 21V4M6 5c4-2 7 2 12 0v9c-5 2-8-2-12 0",
-    plus: "M12 5v14M5 12h14"
+    plus: "M12 5v14M5 12h14",
+    sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8",
+    moon: "M20 14.5A8.5 8.5 0 1 1 9.5 4 7 7 0 0 0 20 14.5z"
   };
   const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
 
@@ -233,9 +235,13 @@
     const checks = getChecks(client, d.date, d.day);
     return d.day.sessions.some((w) => w.exercises.length && !didSession(w, checks));
   };
-  const LOW_SCORE = 60;
+  // What counts as a low or a good score, in percent. The At risk status, the flags and the colors of progress all use these.
+  const LOW_BELOW = 60;
+  const GOOD_FROM = 80;
+  // The class that colors progress: red, amber or green.
+  const levelOf = (percent) => (percent < LOW_BELOW ? "level-low" : percent < GOOD_FROM ? "level-middle" : "level-good");
   const flagsOf = (client, d) => [
-    d.date < today() && d.score.overall !== null && d.score.overall < LOW_SCORE && `Score under ${LOW_SCORE}%`,
+    d.date < today() && d.score.overall !== null && d.score.overall < LOW_BELOW && `Score under ${LOW_BELOW}%`,
     missedWorkout(client, d) && "Missed workout",
     ["rough", "low"].includes(d.mood.id) && `Mood ${d.mood.label}`,
     d.note && "Note from the client"
@@ -319,11 +325,10 @@
   // The scores of the days that are over, for one week or the whole program.
   const pastScores = (client, p, from = 0, to = p.days.length) => p.days.slice(from, to).map((_, i) => addDays(p.start, from + i)).filter((date) => date < today()).map((date) => scoreDay(client, date, p));
 
-  const AT_RISK_BELOW = 60;
   const summarize = (client) => {
     const week = lastWeek(client);
     const avg = average(week);
-    return { client, week, avg, percent: week[6], status: avg !== null && avg < AT_RISK_BELOW ? "at-risk" : "on-track", waiting: waitingOn(client) };
+    return { client, week, avg, percent: week[6], status: avg !== null && avg < LOW_BELOW ? "at-risk" : "on-track", waiting: waitingOn(client) };
   };
 
   const programText = (client) => {
@@ -483,6 +488,28 @@
   }
   const pounds = (v) => `${v.toFixed(1)} lb`;
 
+  // Puts a menu under its button just before it opens, or above it near the bottom of the screen. side: the edge they share.
+  const placeMenu = (menu, button, side) => {
+    const box = button.getBoundingClientRect();
+    const room = menu.children.length * 44 + 24;
+    const above = box.bottom + room > innerHeight && box.top > room;
+    menu.style.top = above ? "auto" : `${box.bottom + 4}px`;
+    menu.style.bottom = above ? `${innerHeight - box.top + 4}px` : "auto";
+    menu.style[side] = `${side === "left" ? box.left : document.documentElement.clientWidth - box.right}px`;
+  };
+  // The arrow keys, Home and End move through the buttons of any open menu. Tab closes it.
+  const menuKeys = (e) => {
+    const menu = e.target.closest?.(".menu[popover]");
+    const items = [...(menu?.querySelectorAll("button") ?? [])];
+    const at = items.indexOf(e.target);
+    if (at < 0) return;
+    if (e.key === "Tab") return menu.hidePopover();
+    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    items.at(next % items.length).focus();
+  };
+
   // The "Manage client" menu on a client's page.
   const menuHtml = (client) => `<button class="outline manage" type="button" popovertarget="clientMenu">${icon("gear")}Manage client${icon("chevron")}</button>
           <div class="menu" id="clientMenu" popover>
@@ -534,9 +561,7 @@
     // The menu opens under its button.
     root.addEventListener("beforetoggle", (e) => {
       if (e.target.id !== "clientMenu" || e.newState !== "open") return;
-      const box = root.querySelector("[popovertarget]").getBoundingClientRect();
-      e.target.style.top = `${box.bottom + 2}px`;
-      e.target.style.right = `${document.documentElement.clientWidth - box.right}px`;
+      placeMenu(e.target, root.querySelector("[popovertarget]"), "right");
     }, true);
   }
 
@@ -550,15 +575,43 @@
   // A page with unsaved work can set this to ask before leaving.
   let leaveGuard = (go) => go();
 
+  // The same width as the phone styles at the end of css/styles.css
+  const PHONE = "(max-width: 768px)";
+
   function initShell() {
     showUnread();
     window.addEventListener("storage", showUnread);
+    document.addEventListener("keydown", menuKeys);
+
+    // Light or dark mode, beside the coach's name. The CSS shows the icon of the mode it switches to.
+    document.querySelectorAll("details.coach").forEach((coach) => {
+      const bar = document.createElement("div");
+      bar.className = "coach-bar";
+      coach.replaceWith(bar);
+      bar.append(coach);
+      bar.insertAdjacentHTML("beforeend", `<button class="icon-btn theme-toggle" type="button" aria-label="Switch between light and dark mode" title="Switch between light and dark mode">${icon("sun")}${icon("moon")}</button>`);
+      bar.lastElementChild.addEventListener("click", RIUP.theme.toggle);
+    });
 
     document.querySelectorAll("[data-reset]").forEach((button) => button.addEventListener("click", () => leaveGuard(() => {
       if (!confirm("Reset everything? This clears programs, templates, check-offs, messages and invites saved in this browser.")) return;
       resetAll();
       location.href = location.pathname;
     })));
+    // On phones the sidebar is a bar at the top, and this button opens the menu under it.
+    const sidebar = document.querySelector(".sidebar");
+    const menuButton = sidebar.querySelector(".menu-btn");
+    const setMenu = (open) => {
+      sidebar.classList.toggle("open", open);
+      menuButton.setAttribute("aria-expanded", open);
+    };
+    menuButton.addEventListener("click", () => setMenu(!sidebar.classList.contains("open")));
+    document.addEventListener("click", (e) => { if (!sidebar.contains(e.target)) setMenu(false); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !sidebar.classList.contains("open")) return;
+      setMenu(false);
+      menuButton.focus();
+    });
     document.addEventListener("click", (e) => {
       document.querySelectorAll("details.coach[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
     });
@@ -572,14 +625,15 @@
 
   /* ================= Clients ================= */
 
-  function sparkline(values) {
+  // The dot gets the color of the average, which also decides the At risk status.
+  function sparkline(values, avg) {
     const x = (i) => 3 + i * (86 / 6);
     const y = (v) => 27 - v * 0.24;
     let d = "";
     values.forEach((v, i) => { if (v !== null) d += `${d && values[i - 1] !== null ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; });
     const end = values.findLastIndex((v) => v !== null);
     const label = `Last 7 days, oldest first: ${values.map((v) => (v === null ? "nothing planned" : `${v}%`)).join(", ")}`;
-    return `<svg class="spark" viewBox="0 0 92 30" role="img" aria-label="${label}"><title>${label}</title><path d="${d}"/>${end < 0 ? "" : `<circle cx="${x(end)}" cy="${y(values[end])}" r="5"/>`}</svg>`;
+    return `<svg class="spark" viewBox="0 0 92 30" role="img" aria-label="${label}"><title>${label}</title><path d="${d}"/>${end < 0 ? "" : `<circle class="${levelOf(avg)}" cx="${x(end)}" cy="${y(values[end])}" r="5"/>`}</svg>`;
   }
 
   /* ----- Invites, shared by the Invite page, Add client and Assign ----- */
@@ -610,14 +664,15 @@
   // The client table on the dashboard. A row, like its button, opens the profile. redrawn: runs with every active client after each redraw.
   function initRoster(redrawn) {
     let filter = "all";
+    const filterItems = [...$("filterMenu").querySelectorAll("[data-filter]")];
 
     const row = ({ client, week, avg, percent, status }) => {
       const mood = moodOn(client);
       const link = `href="client.html?id=${client.id}"`;
       return `<li class="client-row ${isArchived(client) ? "archived" : status}">
         <div class="who">${avatar(client)}<div><a class="row-open" ${link}>${esc(client.name)}</a><small>${esc(programText(client))}</small></div></div>
-        <div class="today-cell"><span class="cell-name">Today </span>${percent === null ? '<span class="hint">Nothing planned</span>' : `<b>${percent}%</b><span class="bar" aria-hidden="true"><i style="width:${percent}%"></i></span><span class="visually-hidden">done today</span>`}</div>
-        <div class="week-cell"><span class="cell-name">Last 7 days </span>${sparkline(week)}<span>${avg === null ? "No data" : `${avg}%`}<span class="visually-hidden"> average</span></span></div>
+        <div class="today-cell"><span class="cell-name">Today </span>${percent === null ? '<span class="hint">Nothing planned</span>' : `<b>${percent}%</b><span class="bar ${levelOf(percent)}" aria-hidden="true"><i style="width:${percent}%"></i></span><span class="visually-hidden">done today</span>`}</div>
+        <div class="week-cell"><span class="cell-name">Last 7 days </span>${sparkline(week, avg)}<span>${avg === null ? "No data" : `${avg}%`}<span class="visually-hidden"> average</span></span></div>
         <div class="mood-cell" title="${mood.label}"><b class="cell-name">Mood </b>${face(mood)}<span>${mood.label}</span></div>
         ${isArchived(client) ? `<button class="outline" type="button" data-restore="${client.id}" aria-label="Restore ${esc(client.name)}">Restore</button>` : statusTag(status)}
         <div class="seen-cell"><span class="cell-name">Last check-in </span>${ago(lastCheckIn(client))}</div>
@@ -635,7 +690,10 @@
       const query = $("rosterSearch").value.trim();
       const archived = filter === "archived";
       $("rosterTitle").textContent = archived ? "Archived clients" : "Active clients";
-      const pool = archived ? getClients().filter(isArchived).map(summarize) : all;
+      const away = getClients().filter(isArchived).map(summarize);
+      const pool = archived ? away : all;
+      const counts = { all: all.length, "on-track": all.filter((r) => r.status === "on-track").length, "at-risk": all.filter((r) => r.status === "at-risk").length, archived: away.length };
+      filterItems.forEach((item) => { item.lastElementChild.textContent = `(${counts[item.dataset.filter]})`; });
       const shown = pool.filter((r) => (filter === "all" || archived || r.status === filter) && r.client.name.toLowerCase().includes(query.toLowerCase()));
       const group = { all: "", "on-track": " in On track", "at-risk": " in At risk", archived: " in Archived" }[filter];
       $("roster").innerHTML = shown.map(row).join("") || `<li class="none-row">${query ? `No client matches "${esc(query)}"${group}.` : archived ? "No archived clients. Archive someone from the menu in their profile." : "No clients in this group right now."}</li>`;
@@ -646,12 +704,26 @@
     $("rosterSearch").addEventListener("input", render);
     const setFilter = (next) => {
       filter = next;
-      pressOnly($("filters"), $("filters").querySelector(`[data-filter="${next}"]`));
+      filterItems.forEach((item) => {
+        const on = item.dataset.filter === next;
+        item.setAttribute("aria-checked", on);
+        item.autofocus = on; // where the menu starts when it opens
+        if (on) $("filterLabel").textContent = item.firstElementChild.textContent;
+      });
+      $("filterButton").classList.toggle("on", next !== "all");
       render();
     };
-    $("filters").addEventListener("click", (e) => {
-      const button = e.target.closest("button");
-      if (button) setFilter(button.dataset.filter);
+    $("filterMenu").addEventListener("click", (e) => {
+      const item = e.target.closest("[data-filter]");
+      if (!item) return;
+      $("filterMenu").hidePopover();
+      setFilter(item.dataset.filter);
+    });
+    $("filterMenu").addEventListener("beforetoggle", (e) => { if (e.newState === "open") placeMenu(e.target, $("filterButton"), "left"); });
+    $("filterButton").addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown") return;
+      e.preventDefault();
+      $("filterMenu").showPopover({ source: $("filterButton") });
     });
     $("roster").addEventListener("click", (e) => {
       const restore = e.target.closest("[data-restore]");
@@ -661,9 +733,9 @@
       render();
       showUnread();
       if (client) toast(`${client.name} restored`);
-      $("filters").querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      $("filterButton").focus({ preventScroll: true });
     });
-    render();
+    setFilter("all");
     keepFresh(render);
     // Shows one whole group, so a leftover search can't hide part of it.
     return { show: (group) => { $("rosterSearch").value = ""; setFilter(group); } };
@@ -711,7 +783,7 @@
     const line = (id, title, asked, got, missed, tag = "", note = "", same = got === asked) => {
       const done = checks.includes(id);
       const changed = done && !same;
-      return `<tr class="${done ? (changed ? "changed" : "done") : "missed"}"><td><b>${tag ? `<span class="ex-tag">${tag}</span> ` : ""}${esc(title)}</b>${asked ? `<small>${esc(asked)}</small>` : ""}${note ? `<small class="cue">${esc(note)}</small>` : ""}</td><td>${done ? `<b>${changed ? "Done, changed" : "Done"}</b>${got ? `<small>${esc(got)}</small>` : ""}` : `<b>${date === today() ? "Not yet" : missed}</b>`}</td></tr>`;
+      return `<tr class="${done ? (changed ? "changed" : "done") : "missed"}"><td data-label="Prescribed"><b>${tag ? `<span class="ex-tag">${tag}</span> ` : ""}${esc(title)}</b>${asked ? `<small>${esc(asked)}</small>` : ""}${note ? `<small class="cue">${esc(note)}</small>` : ""}</td><td data-label="Completed">${done ? `<b>${changed ? "Done, changed" : "Done"}</b>${got ? `<small>${esc(got)}</small>` : ""}` : `<b>${date === today() ? "Not yet" : missed}</b>`}</td></tr>`;
     };
     const rows = {
       training: day.sessions.flatMap((w) => {
@@ -913,7 +985,7 @@
         const shown = logs.filter((x) => x.date >= from && x.date <= to);
         if (!shown.length) return `<tr><th scope="row">${esc(name)}</th><td colspan="4" class="hint">Not logged on these dates</td></tr>`;
         const change = best(shown) - shown[0].load;
-        return `<tr><th scope="row">${esc(name)}</th><td>${shown[0].load} ${unit}</td><td><b>${best(shown)} ${unit}</b></td><td class="change${change > 0 ? " up" : ""}">${change ? signed(change, ` ${unit}`) : "Same"}</td><td>${sparkHtml(name, unit, shown)}</td></tr>`;
+        return `<tr><th scope="row">${esc(name)}</th><td data-label="Start">${shown[0].load} ${unit}</td><td data-label="Best"><b>${best(shown)} ${unit}</b></td><td data-label="Change" class="change${change > 0 ? " up" : ""}">${change ? signed(change, ` ${unit}`) : "Same"}</td><td>${sparkHtml(name, unit, shown)}</td></tr>`;
       };
       return `<table class="lifts"><thead><tr><th scope="col">Lift</th><th scope="col">Start</th><th scope="col">Best</th><th scope="col">Change</th><th scope="col"><span class="visually-hidden">Trend</span></th></tr></thead><tbody>${top.map(row).join("")}</tbody></table>`;
     };
@@ -1203,7 +1275,7 @@
 
   function initMessages() {
     let client = getClient(new URLSearchParams(location.search).get("client"));
-    const narrow = matchMedia("(max-width: 720px)");
+    const narrow = matchMedia(PHONE);
 
     const renderList = () => {
       const rows = listedClients(client).map((c) => ({ c, last: getMessages(c.id).at(-1) })).sort((a, b) => b.last.at - a.last.at);
@@ -1295,7 +1367,7 @@
         const hintOf = (units, value) => units.find(([id]) => id === value)[2];
         return `<li class="item-row exercises" data-id="${x?.id ?? newId()}"${x?.id ? "" : " data-new"}${x?.wgerId ? ` data-wger="${x.wgerId}"` : ""}>
           <button class="grip" type="button" data-grip aria-label="Reorder. Drag, or use the up and down arrow keys" title="Drag to reorder">${icon("grip")}</button>
-          <span class="ex-mark"><input type="checkbox" data-pick aria-label="Select to group with other exercises" title="Select to group"><b class="ex-tag">${tag}</b></span>
+          <label class="ex-mark"><input type="checkbox" data-pick aria-label="Select to group with other exercises" title="Select to group"><b class="ex-tag">${tag}</b></label>
           <div class="row-main">${text("exercise", x?.exercise, 60, "Exercise")}</div>
           <div class="ex-fields">
             ${field("sets", "Sets", cell("Sets", "sets", x ? x.sets : 3, 'type="number" min="1" max="20" inputmode="numeric"'))}
@@ -2012,7 +2084,7 @@
     let showPast = false;  // the list of past programs is unfolded
     const undoStack = [];
     const weeksBox = $("weeks");
-    const narrow = matchMedia("(max-width: 720px)");
+    const narrow = matchMedia(PHONE);
 
     $("drawerClose").innerHTML = icon("close");
     const program = () => (fixed ? find(getPrograms(client.id), viewed) ?? programToEdit(client) : build);
@@ -3458,7 +3530,7 @@
       const all = [...getInvites().map((i) => ({ ...i, status: "Pending" })), ...getInviteHistory()].sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0));
       $("historyFilters").innerHTML = ["All", "Accepted", "Expired", "Canceled", "Pending"].map((s) => `<button type="button" data-status="${s}" aria-pressed="${s === show}">${s}<span>${s === "All" ? all.length : all.filter((i) => i.status === s).length}</span></button>`).join("");
       const when = (time) => new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-      $("historyRows").innerHTML = all.filter((i) => show === "All" || i.status === show).map((i) => `<tr><th scope="row">${esc(i.name)}</th><td>${esc(i.email)}</td><td>${esc(i.program || "Not picked yet")}</td><td>${i.sentAt ? when(i.sentAt) : "Earlier"}</td><td><span class="status invite-${i.status.toLowerCase()}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${MARKS[i.status]}"/></svg>${i.status}</span></td></tr>`).join("")
+      $("historyRows").innerHTML = all.filter((i) => show === "All" || i.status === show).map((i) => `<tr><th scope="row">${esc(i.name)}</th><td data-label="Email">${esc(i.email)}</td><td data-label="Program">${esc(i.program || "Not picked yet")}</td><td data-label="Date sent">${i.sentAt ? when(i.sentAt) : "Earlier"}</td><td data-label="Status"><span class="status invite-${i.status.toLowerCase()}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${MARKS[i.status]}"/></svg>${i.status}</span></td></tr>`).join("")
         || `<tr><td colspan="5" class="hint">No ${show.toLowerCase()} invites.</td></tr>`;
     };
     $("historyFilters").addEventListener("click", (e) => {
