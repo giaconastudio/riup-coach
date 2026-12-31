@@ -378,7 +378,7 @@ dialog::backdrop { background: var(--backdrop); }
 .day-main { flex: 1; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-8); width: 100%; padding: var(--space-8); border: 0; border-radius: 7px; background: none; text-align: left; font-size: var(--size-caption); line-height: 1.25; }
 .day-date { display: block; min-height: 20px; color: var(--info); }
 .today-tag { padding: 0 var(--space-8); border-radius: 5px; background: var(--info-tint); color: var(--info); font-size: var(--size-caption); }
-.line b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; }
+.line b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: break-word; }
 .rest-mark { font-size: var(--size-caption); color: var(--muted); }
 .line { display: flex; align-items: flex-start; gap: var(--space-8); }
 .line .icon { width: 16px; height: 16px; margin-top: 0; color: var(--p); }
@@ -1001,7 +1001,7 @@ button.cal-day:hover { border-color: var(--text); }
 .finder-row:hover { background: var(--raised); }
 .finder-open { flex: 1; display: flex; align-items: center; gap: var(--space-16); height: 100%; padding: var(--space-8) var(--space-16); border: 0; border-radius: var(--radius); background: none; text-align: left; }
 .finder-words { display: grid; gap: var(--space-8); justify-items: start; }
-.finder-words strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.2; overflow-wrap: anywhere; }
+.finder-words strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.2; overflow-wrap: anywhere; }
 .finder-star[aria-pressed="true"] { color: var(--yellow); }
 .finder-star[aria-pressed="true"] .icon { fill: currentColor; }
 .finder-details { overflow-wrap: anywhere; }
